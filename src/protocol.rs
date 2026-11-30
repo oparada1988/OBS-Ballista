@@ -1,4 +1,5 @@
-use image::codecs::jpeg::JpegEncoder;
+use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+use image::ImageEncoder;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -233,32 +234,32 @@ pub fn encode_base64(input: &[u8]) -> String {
     out
 }
 
-/// Converts a tiny-skia premultiplied RGBA Pixmap into a compact in-memory JPEG buffer.
-pub fn pixmap_to_jpeg(pm: &Pixmap, quality: u8) -> Option<Vec<u8>> {
+/// Converts a tiny-skia premultiplied RGBA Pixmap into a compact, fast lossless RGBA PNG
+/// preserving full alpha transparency so Ballista composites custom key background colors
+/// and Touch Strip wallpapers seamlessly underneath live 30 FPS frames.
+pub fn pixmap_to_png(pm: &Pixmap) -> Option<Vec<u8>> {
     let w = pm.width();
     let h = pm.height();
     let src = pm.data();
-    let mut rgb = Vec::with_capacity((w as usize) * (h as usize) * 3);
+    let mut rgba = Vec::with_capacity((w as usize) * (h as usize) * 4);
     for px in src.chunks_exact(4) {
         let a = px[3];
         if a == 255 {
-            rgb.push(px[0]);
-            rgb.push(px[1]);
-            rgb.push(px[2]);
+            rgba.extend_from_slice(px);
         } else if a == 0 {
-            rgb.push(0);
-            rgb.push(0);
-            rgb.push(0);
+            rgba.extend_from_slice(&[0, 0, 0, 0]);
         } else {
-            // Composite premultiplied pixel over solid black (matches Stream Deck LCD backlight)
-            rgb.push(px[0]);
-            rgb.push(px[1]);
-            rgb.push(px[2]);
+            let a32 = a as u32;
+            let half = a32 / 2;
+            rgba.push((((px[0] as u32) * 255 + half) / a32).min(255) as u8);
+            rgba.push((((px[1] as u32) * 255 + half) / a32).min(255) as u8);
+            rgba.push((((px[2] as u32) * 255 + half) / a32).min(255) as u8);
+            rgba.push(a);
         }
     }
     let mut out = Vec::with_capacity(6144);
-    let mut enc = JpegEncoder::new_with_quality(&mut out, quality);
-    enc.encode(&rgb, w, h, image::ExtendedColorType::Rgb8).ok()?;
+    let enc = PngEncoder::new_with_quality(&mut out, CompressionType::Fast, FilterType::Sub);
+    enc.write_image(&rgba, w, h, image::ExtendedColorType::Rgba8).ok()?;
     Some(out)
 }
 
@@ -309,13 +310,13 @@ impl HostEmitter {
         });
     }
 
-    /// Emits a zero-disk volatile live frame over Ballista's fast-path `SetFrame` event.
-    pub fn set_frame_pixmap(&self, slot: &str, pm: &Pixmap, jpeg_quality: u8) {
-        if let Some(jpeg) = pixmap_to_jpeg(pm, jpeg_quality) {
+    /// Emits a zero-disk volatile alpha-preserving PNG live frame over Ballista's fast-path `SetFrame` event.
+    pub fn set_frame_pixmap(&self, slot: &str, pm: &Pixmap) {
+        if let Some(png) = pixmap_to_png(pm) {
             self.emit(&BridgeEvent::SetFrame {
                 slot: slot.to_string(),
-                data: encode_base64(&jpeg),
-                format: "jpeg".to_string(),
+                data: encode_base64(&png),
+                format: "png".to_string(),
                 width: None,
                 height: None,
             });

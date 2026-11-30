@@ -1185,7 +1185,7 @@ impl PluginState {
                 // Also push live frame immediately (e.g. for live timers, Studio Preview amber, animations)
                 // — Ballista skips it automatically if the active state has a user custom icon!
                 let live_pm = self.render_slot_pixmap(slot, &inst, &obs_st);
-                emitter.set_frame_pixmap(slot, &live_pm, 85);
+                emitter.set_frame_pixmap(slot, &live_pm);
                 if let Some(m) = self.slots.get_mut(slot) {
                     m.resting_sent = true;
                     m.last_emitted_state = Some(live_st);
@@ -1210,7 +1210,7 @@ impl PluginState {
                 }
             }
             let pm = self.render_slot_pixmap(slot, &inst, &obs_st);
-            emitter.set_frame_pixmap(slot, &pm, 85);
+            emitter.set_frame_pixmap(slot, &pm);
         }
     }
 
@@ -3006,7 +3006,7 @@ async fn main() {
 mod tests {
     use super::*;
     use crate::dbfs::RawMeterSample;
-    use crate::protocol::pixmap_to_jpeg;
+    use crate::protocol::pixmap_to_png;
 
     #[test]
     fn all_15_actions_use_symbolic_sidebar_icons_and_state_metadata() {
@@ -3037,7 +3037,7 @@ mod tests {
     }
 
     #[test]
-    fn audio_mute_key_and_both_dial_vu_styles_encode_to_compact_jpegs() {
+    fn audio_mute_key_and_both_dial_vu_styles_render_transparent_compact_pngs() {
         let mut anim = AudioAnimState::default();
         let sample = RawMeterSample {
             post_l: 0.72,
@@ -3070,16 +3070,20 @@ mod tests {
                 pulse_phase: 0.0,
             };
             let pm = render_audio_key(&key_params);
-            // Unmuted stays pure #000000 black; muted has top red wash fading to pure #000000 at bottom
+            // Bottom edge is always 100% transparent so custom key bg_color shows seamlessly
             let bot_idx = (143 * 144) * 4;
-            assert_eq!(&pm.data()[bot_idx..bot_idx + 4], &[0, 0, 0, 255]);
+            assert_eq!(&pm.data()[bot_idx..bot_idx + 4], &[0, 0, 0, 0]);
             if !muted {
-                assert_eq!(&pm.data()[0..4], &[0, 0, 0, 255]);
+                assert_eq!(&pm.data()[0..4], &[0, 0, 0, 0]);
             } else {
+                // Muted key has a translucent red top accent wash (not opaque!)
                 assert!(pm.data()[0] > 20, "Muted key should have subtle red top wash");
+                assert!(pm.data()[3] > 20 && pm.data()[3] < 120, "Wash must stay translucent");
             }
-            let jpeg = pixmap_to_jpeg(&pm, 85).expect("key jpeg encode");
-            assert!(jpeg.len() > 500 && jpeg.len() < 20_000, "key jpeg={}B", jpeg.len());
+            let png = pixmap_to_png(&pm).expect("key png encode");
+            assert!(png.len() > 400 && png.len() < 20_000, "key png={}B", png.len());
+            let decoded = image::load_from_memory(&png).expect("decode png").to_rgba8();
+            assert_eq!(decoded.get_pixel(0, 143).0[3], 0, "Decoded PNG must preserve alpha=0");
         }
 
         for style in [VuStyle::SmoothBars, VuStyle::LedConsole] {
@@ -3097,9 +3101,12 @@ mod tests {
                 pulse_phase: 0.9,
             };
             let dial_pm = render_audio_dial(&dial_params);
-            assert_eq!(&dial_pm.data()[0..4], &[0, 0, 0, 255]);
-            let dial_jpeg = pixmap_to_jpeg(&dial_pm, 86).expect("dial jpeg");
-            assert!(dial_jpeg.len() > 800 && dial_jpeg.len() < 25_000);
+            // Corner pixel is fully transparent so Touch Strip wallpapers show behind the mixer
+            assert_eq!(&dial_pm.data()[0..4], &[0, 0, 0, 0]);
+            let dial_png = pixmap_to_png(&dial_pm).expect("dial png");
+            assert!(dial_png.len() > 500 && dial_png.len() < 20_000, "dial png={}B", dial_png.len());
+            let decoded = image::load_from_memory(&dial_png).expect("decode dial png").to_rgba8();
+            assert_eq!(decoded.get_pixel(0, 0).0[3], 0, "Dial PNG corner must stay transparent");
         }
 
         // Verify silent decay settles cleanly to 0 FPS idle
@@ -3110,7 +3117,7 @@ mod tests {
     }
 
     #[test]
-    fn all_broadcast_action_renderers_produce_valid_frames() {
+    fn all_broadcast_action_renderers_produce_valid_transparent_frames() {
         let mut st = ObsState::default();
         st.connected = true;
         st.scenes = vec!["Main".into(), "Gaming".into()];
@@ -3142,7 +3149,7 @@ mod tests {
             render_media_dial(true, "Intro.mp4", "OBS_MEDIA_STATE_PLAYING", 12_000, 30_000),
             render_filter_key(true, "Wave XLR", "Noise Suppression", true),
             render_filter_dial(true, "Gain", "db", 3.5, true),
-            render_screenshot_key(true, "Main", 0.5),
+            render_screenshot_key(true, "Main", 0.0),
             render_collection_profile_key(true, "collection", "Streaming", true),
             render_stats_key(&st, 0, 0, true, accent),
             render_stats_key(&st, 0, 1, true, accent),
@@ -3152,8 +3159,14 @@ mod tests {
             render_stats_dial(&st, 1, 2, false, accent),
         ];
         for (i, pm) in frames.iter().enumerate() {
-            let jpeg = pixmap_to_jpeg(pm, 85).expect("frame jpeg");
-            assert!(jpeg.len() > 500, "Frame {i} unexpectedly tiny: {}B", jpeg.len());
+            let bot_left = ((pm.height() - 1) * pm.width()) as usize * 4;
+            assert_eq!(
+                pm.data()[bot_left + 3],
+                0,
+                "Frame {i} bottom-left corner must be transparent (alpha=0)"
+            );
+            let png = pixmap_to_png(pm).expect("frame png");
+            assert!(png.len() > 300 && png.len() < 25_000, "Frame {i} unexpected PNG size: {}B", png.len());
         }
     }
 }

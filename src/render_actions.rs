@@ -1,7 +1,7 @@
 use crate::draw::{
-    blit_rgb_into_rect, draw_active_accent_wash, draw_metrics_sparkline, draw_text, fill_black,
-    fill_circle, fill_linear_gradient, fill_rounded_rect, format_duration_hms, lerp_rgba,
-    stroke_arc, stroke_circle, stroke_rounded_rect, TextAlign,
+    blit_rgb_into_rect, draw_active_accent_wash, draw_metrics_sparkline, draw_text, fill_circle,
+    fill_linear_gradient, fill_rounded_rect, fill_track_pill, format_duration_hms, lerp_rgba,
+    stroke_arc, stroke_arc_track, stroke_circle, stroke_rounded_rect, TextAlign,
 };
 use crate::icons::{draw_symbolic_icon, SymIcon};
 use crate::obs_client::{ObsState, SceneThumb};
@@ -10,10 +10,9 @@ use tiny_skia::Pixmap;
 
 fn offline_key(title: &str, icon: SymIcon) -> Pixmap {
     let mut pm = Pixmap::new(144, 144).unwrap();
-    fill_black(&mut pm);
     draw_symbolic_icon(&mut pm, icon, 72.0, 54.0, 56, [88, 96, 112, 200]);
-    draw_text(&mut pm, title, 72.0, 106.0, 13.5, 128.0, true, TextAlign::Center, [176, 184, 200, 255], false);
-    draw_text(&mut pm, "OBS Offline", 72.0, 125.0, 11.5, 126.0, false, TextAlign::Center, [108, 116, 132, 255], false);
+    draw_text(&mut pm, title, 72.0, 106.0, 13.5, 128.0, true, TextAlign::Center, [176, 184, 200, 255], true);
+    draw_text(&mut pm, "OBS Offline", 72.0, 125.0, 11.5, 126.0, false, TextAlign::Center, [108, 116, 132, 255], true);
     pm
 }
 
@@ -44,7 +43,6 @@ pub fn render_scene_key(
         );
     }
     let mut pm = Pixmap::new(144, 144).unwrap();
-    fill_black(&mut pm);
 
     let accent = if is_program {
         active_accent
@@ -80,7 +78,7 @@ pub fn render_scene_key(
     } else {
         [216, 224, 236, 255]
     };
-    draw_text(&mut pm, label, 72.0, 120.0, 15.0, 128.0, true, TextAlign::Center, label_col, false);
+    draw_text(&mut pm, label, 72.0, 120.0, 15.0, 128.0, true, TextAlign::Center, label_col, true);
 
     if flash > 0.02 {
         let r = 26.0 + (1.0 - flash) * 34.0;
@@ -91,7 +89,6 @@ pub fn render_scene_key(
 
 pub fn render_scene_dial(st: &ObsState, selected_idx: usize, active_accent: [u8; 4]) -> Pixmap {
     let mut pm = Pixmap::new(200, 100).unwrap();
-    fill_black(&mut pm);
     if !st.connected || st.scenes.is_empty() {
         draw_symbolic_icon(&mut pm, SymIcon::Display, 100.0, 36.0, 26, [112, 120, 136, 210]);
         draw_text(
@@ -104,7 +101,7 @@ pub fn render_scene_dial(st: &ObsState, selected_idx: usize, active_accent: [u8;
             true,
             TextAlign::Center,
             [156, 166, 184, 255],
-            false,
+            true,
         );
         return pm;
     }
@@ -137,7 +134,7 @@ pub fn render_scene_dial(st: &ObsState, selected_idx: usize, active_accent: [u8;
         true,
         TextAlign::Left,
         accent,
-        false,
+        true,
     );
     draw_text(
         &mut pm,
@@ -149,10 +146,10 @@ pub fn render_scene_dial(st: &ObsState, selected_idx: usize, active_accent: [u8;
         true,
         TextAlign::Right,
         [146, 156, 174, 255],
-        false,
+        true,
     );
 
-    draw_text(&mut pm, cur, 100.0, 58.0, 18.0, 182.0, true, TextAlign::Center, [255, 255, 255, 255], false);
+    draw_text(&mut pm, cur, 100.0, 58.0, 18.0, 182.0, true, TextAlign::Center, [255, 255, 255, 255], true);
 
     // Carousel dots at bottom
     let n = st.scenes.len().min(10);
@@ -160,8 +157,10 @@ pub fn render_scene_dial(st: &ObsState, selected_idx: usize, active_accent: [u8;
     let sx = 100.0 - total_w * 0.5;
     for i in 0..n {
         let active_dot = i == (idx % n);
-        let col = if active_dot { accent } else { [255, 255, 255, 64] };
-        fill_circle(&mut pm, sx + i as f32 * 11.5, 84.0, if active_dot { 3.3 } else { 2.1 }, col);
+        let col = if active_dot { accent } else { [255, 255, 255, 76] };
+        let r = if active_dot { 3.3 } else { 2.1 };
+        fill_circle(&mut pm, sx + i as f32 * 11.5, 84.0, r + 1.0, [0, 0, 0, 110]);
+        fill_circle(&mut pm, sx + i as f32 * 11.5, 84.0, r, col);
     }
     pm
 }
@@ -181,7 +180,6 @@ pub fn render_source_visibility_key(
         );
     }
     let mut pm = Pixmap::new(144, 144).unwrap();
-    fill_black(&mut pm);
 
     if visible {
         draw_active_accent_wash(&mut pm, [56, 189, 248, 255], 0.28);
@@ -201,7 +199,7 @@ pub fn render_source_visibility_key(
         true,
         TextAlign::Center,
         if visible { [255, 255, 255, 255] } else { [186, 194, 210, 255] },
-        false,
+        true,
     );
     let sub = if !visible {
         "Hidden"
@@ -220,7 +218,7 @@ pub fn render_source_visibility_key(
         false,
         TextAlign::Center,
         if visible { [125, 211, 252, 225] } else { [124, 132, 148, 255] },
-        false,
+        true,
     );
     pm
 }
@@ -240,7 +238,6 @@ pub fn render_stream_key(
         return offline_key("STREAM", SymIcon::StreamFull);
     }
     let mut pm = Pixmap::new(144, 144).unwrap();
-    fill_black(&mut pm);
 
     let cx = 72.0f32;
     let cy = 54.0f32;
@@ -261,7 +258,7 @@ pub fn render_stream_key(
         let pulse_inner = 0.5 + 0.5 * (pulse_phase - 0.7).sin();
         let pulse_outer = 0.5 + 0.5 * (pulse_phase - 1.6).sin();
 
-        // Borderless breathing top-to-black vertical broadcast wash
+        // Borderless breathing translucent broadcast wash
         draw_active_accent_wash(&mut pm, base, 0.22 + 0.14 * pulse_center);
 
         // Layered symbolic SVG animation: solid core + staggered radiating inner/outer waves
@@ -272,21 +269,21 @@ pub fn render_stream_key(
         draw_symbolic_icon(&mut pm, SymIcon::StreamOuter, cx, cy, 66, [wave_hi[0], wave_hi[1], wave_hi[2], a_out]);
 
         if reconnecting {
-            draw_text(&mut pm, "RECONNECT", 72.0, 108.0, 13.5, 128.0, true, TextAlign::Center, [251, 191, 36, 255], false);
-            draw_text(&mut pm, "Retrying...", 72.0, 127.0, 11.5, 120.0, false, TextAlign::Center, [253, 230, 138, 220], false);
+            draw_text(&mut pm, "RECONNECT", 72.0, 108.0, 13.5, 128.0, true, TextAlign::Center, [251, 191, 36, 255], true);
+            draw_text(&mut pm, "Retrying...", 72.0, 127.0, 11.5, 120.0, false, TextAlign::Center, [253, 230, 138, 220], true);
         } else {
-            draw_text(&mut pm, "ON AIR", 72.0, 106.0, 14.0, 126.0, true, TextAlign::Center, [248, 113, 113, 255], false);
+            draw_text(&mut pm, "ON AIR", 72.0, 106.0, 14.0, 126.0, true, TextAlign::Center, [248, 113, 113, 255], true);
             let sub = if bitrate_kbps > 50.0 {
                 format!("{} · {:.0}k", format_duration_hms(duration_ms), bitrate_kbps)
             } else {
                 format_duration_hms(duration_ms)
             };
-            draw_text(&mut pm, &sub, 72.0, 126.0, 12.0, 132.0, true, TextAlign::Center, [244, 248, 255, 255], false);
+            draw_text(&mut pm, &sub, 72.0, 126.0, 12.0, 132.0, true, TextAlign::Center, [244, 248, 255, 255], true);
         }
     } else {
         draw_symbolic_icon(&mut pm, SymIcon::StreamFull, cx, cy, 66, [156, 168, 188, 240]);
-        draw_text(&mut pm, "STREAM", 72.0, 107.0, 14.5, 126.0, true, TextAlign::Center, [238, 244, 252, 255], false);
-        draw_text(&mut pm, "Offline", 72.0, 126.0, 12.0, 120.0, false, TextAlign::Center, [132, 142, 160, 255], false);
+        draw_text(&mut pm, "STREAM", 72.0, 107.0, 14.5, 126.0, true, TextAlign::Center, [238, 244, 252, 255], true);
+        draw_text(&mut pm, "Offline", 72.0, 126.0, 12.0, 120.0, false, TextAlign::Center, [132, 142, 160, 255], true);
     }
 
     draw_hold_progress_ring(&mut pm, hold_progress, [255, 255, 255, 240]);
@@ -307,7 +304,6 @@ pub fn render_record_key(
         return offline_key("RECORD", SymIcon::Record);
     }
     let mut pm = Pixmap::new(144, 144).unwrap();
-    fill_black(&mut pm);
 
     let cx = 72.0f32;
     let cy = 54.0f32;
@@ -327,8 +323,8 @@ pub fn render_record_key(
             52,
             [239, 68, 68, (200.0 + 55.0 * pulse) as u8],
         );
-        draw_text(&mut pm, "REC", 72.0, 106.0, 14.0, 124.0, true, TextAlign::Center, [248, 113, 113, 255], false);
-        draw_text(&mut pm, &format_duration_hms(duration_ms), 72.0, 126.0, 13.0, 126.0, true, TextAlign::Center, [255, 255, 255, 255], false);
+        draw_text(&mut pm, "REC", 72.0, 106.0, 14.0, 124.0, true, TextAlign::Center, [248, 113, 113, 255], true);
+        draw_text(&mut pm, &format_duration_hms(duration_ms), 72.0, 126.0, 13.0, 126.0, true, TextAlign::Center, [255, 255, 255, 255], true);
     } else if active && paused {
         draw_active_accent_wash(&mut pm, [245, 158, 11, 255], 0.20 + 0.12 * pulse);
         draw_symbolic_icon(
@@ -339,12 +335,12 @@ pub fn render_record_key(
             54,
             [251, 191, 36, (175.0 + 80.0 * pulse) as u8],
         );
-        draw_text(&mut pm, "PAUSED", 72.0, 106.0, 14.0, 124.0, true, TextAlign::Center, [251, 191, 36, 255], false);
-        draw_text(&mut pm, &format_duration_hms(duration_ms), 72.0, 126.0, 13.0, 126.0, true, TextAlign::Center, [254, 243, 199, 255], false);
+        draw_text(&mut pm, "PAUSED", 72.0, 106.0, 14.0, 124.0, true, TextAlign::Center, [251, 191, 36, 255], true);
+        draw_text(&mut pm, &format_duration_hms(duration_ms), 72.0, 126.0, 13.0, 126.0, true, TextAlign::Center, [254, 243, 199, 255], true);
     } else {
         draw_symbolic_icon(&mut pm, SymIcon::Record, cx, cy, 52, [206, 66, 66, 235]);
-        draw_text(&mut pm, "RECORD", 72.0, 107.0, 14.5, 126.0, true, TextAlign::Center, [238, 244, 252, 255], false);
-        draw_text(&mut pm, "Standby", 72.0, 126.0, 12.0, 120.0, false, TextAlign::Center, [132, 142, 160, 255], false);
+        draw_text(&mut pm, "RECORD", 72.0, 107.0, 14.5, 126.0, true, TextAlign::Center, [238, 244, 252, 255], true);
+        draw_text(&mut pm, "Standby", 72.0, 126.0, 12.0, 120.0, false, TextAlign::Center, [132, 142, 160, 255], true);
     }
 
     draw_hold_progress_ring(&mut pm, hold_progress, [255, 255, 255, 240]);
@@ -358,22 +354,21 @@ pub fn render_record_pause_key(connected: bool, rec_active: bool, paused: bool, 
         return offline_key("PAUSE REC", SymIcon::Pause);
     }
     let mut pm = Pixmap::new(144, 144).unwrap();
-    fill_black(&mut pm);
     let pulse = 0.55 + 0.45 * pulse_phase.sin();
 
     if paused {
         draw_active_accent_wash(&mut pm, [245, 158, 11, 255], 0.20 + 0.12 * pulse);
         draw_symbolic_icon(&mut pm, SymIcon::Pause, 72.0, 54.0, 56, [251, 191, 36, (255.0 * pulse) as u8]);
-        draw_text(&mut pm, "PAUSED", 72.0, 108.0, 14.0, 128.0, true, TextAlign::Center, [251, 191, 36, 255], false);
-        draw_text(&mut pm, "Tap to Resume", 72.0, 127.0, 11.5, 126.0, false, TextAlign::Center, [253, 230, 138, 230], false);
+        draw_text(&mut pm, "PAUSED", 72.0, 108.0, 14.0, 128.0, true, TextAlign::Center, [251, 191, 36, 255], true);
+        draw_text(&mut pm, "Tap to Resume", 72.0, 127.0, 11.5, 126.0, false, TextAlign::Center, [253, 230, 138, 230], true);
     } else if rec_active {
         draw_symbolic_icon(&mut pm, SymIcon::Pause, 72.0, 54.0, 56, [236, 244, 255, 255]);
-        draw_text(&mut pm, "PAUSE REC", 72.0, 108.0, 14.0, 128.0, true, TextAlign::Center, [236, 244, 255, 255], false);
-        draw_text(&mut pm, "Recording", 72.0, 127.0, 11.5, 126.0, false, TextAlign::Center, [148, 163, 184, 255], false);
+        draw_text(&mut pm, "PAUSE REC", 72.0, 108.0, 14.0, 128.0, true, TextAlign::Center, [236, 244, 255, 255], true);
+        draw_text(&mut pm, "Recording", 72.0, 127.0, 11.5, 126.0, false, TextAlign::Center, [148, 163, 184, 255], true);
     } else {
         draw_symbolic_icon(&mut pm, SymIcon::Pause, 72.0, 54.0, 56, [112, 122, 138, 210]);
-        draw_text(&mut pm, "PAUSE REC", 72.0, 108.0, 14.0, 128.0, true, TextAlign::Center, [160, 170, 188, 255], false);
-        draw_text(&mut pm, "Not Rec", 72.0, 127.0, 11.5, 126.0, false, TextAlign::Center, [110, 118, 134, 255], false);
+        draw_text(&mut pm, "PAUSE REC", 72.0, 108.0, 14.0, 128.0, true, TextAlign::Center, [160, 170, 188, 255], true);
+        draw_text(&mut pm, "Not Rec", 72.0, 127.0, 11.5, 126.0, false, TextAlign::Center, [110, 118, 134, 255], true);
     }
     pm
 }
@@ -391,7 +386,6 @@ pub fn render_chapter_marker_key(
         return offline_key("CHAPTER", SymIcon::Bookmark);
     }
     let mut pm = Pixmap::new(144, 144).unwrap();
-    fill_black(&mut pm);
 
     if ripple > 0.02 {
         draw_active_accent_wash(&mut pm, [192, 132, 252, 255], 0.22 + 0.20 * ripple);
@@ -411,7 +405,7 @@ pub fn render_chapter_marker_key(
     draw_symbolic_icon(&mut pm, SymIcon::Bookmark, 72.0, 54.0, 58, bcol);
 
     if ripple > 0.15 {
-        draw_text(&mut pm, &format!("MARKED #{count}"), 72.0, 108.0, 13.5, 128.0, true, TextAlign::Center, [216, 180, 254, 255], false);
+        draw_text(&mut pm, &format!("MARKED #{count}"), 72.0, 108.0, 13.5, 128.0, true, TextAlign::Center, [216, 180, 254, 255], true);
     } else {
         draw_text(
             &mut pm,
@@ -423,7 +417,7 @@ pub fn render_chapter_marker_key(
             true,
             TextAlign::Center,
             [238, 244, 255, 255],
-            false,
+            true,
         );
     }
     let sub = if !rec_active {
@@ -433,7 +427,7 @@ pub fn render_chapter_marker_key(
     } else {
         "Hybrid MP4".to_string()
     };
-    draw_text(&mut pm, &sub, 72.0, 127.0, 11.5, 126.0, false, TextAlign::Center, [148, 158, 176, 255], false);
+    draw_text(&mut pm, &sub, 72.0, 127.0, 11.5, 126.0, false, TextAlign::Center, [148, 158, 176, 255], true);
     pm
 }
 
@@ -450,7 +444,6 @@ pub fn render_replay_key(
         return offline_key("REPLAY", SymIcon::Replay);
     }
     let mut pm = Pixmap::new(144, 144).unwrap();
-    fill_black(&mut pm);
 
     let cx = 72.0f32;
     let cy = 54.0f32;
@@ -472,15 +465,15 @@ pub fn render_replay_key(
     draw_symbolic_icon(&mut pm, SymIcon::Replay, cx, cy, 60, acol);
 
     if saved_burst > 0.1 {
-        draw_text(&mut pm, "CLIP SAVED!", 72.0, 108.0, 14.0, 128.0, true, TextAlign::Center, [52, 211, 153, 255], false);
-        draw_text(&mut pm, "Buffer Active", 72.0, 126.0, 11.5, 126.0, false, TextAlign::Center, [167, 243, 208, 230], false);
+        draw_text(&mut pm, "CLIP SAVED!", 72.0, 108.0, 14.0, 128.0, true, TextAlign::Center, [52, 211, 153, 255], true);
+        draw_text(&mut pm, "Buffer Active", 72.0, 126.0, 11.5, 126.0, false, TextAlign::Center, [167, 243, 208, 230], true);
     } else {
         let title = match mode {
             "save" => "SAVE REPLAY",
             "smart" => if active { "SAVE CLIP" } else { "START REPLAY" },
             _ => "REPLAY BUF",
         };
-        draw_text(&mut pm, title, 72.0, 107.0, 13.5, 128.0, true, TextAlign::Center, [240, 246, 255, 255], false);
+        draw_text(&mut pm, title, 72.0, 107.0, 13.5, 128.0, true, TextAlign::Center, [240, 246, 255, 255], true);
         let sub = match (mode, active) {
             ("smart", true) => "Hold to Stop",
             (_, true) => "Buffer Active",
@@ -496,7 +489,7 @@ pub fn render_replay_key(
             false,
             TextAlign::Center,
             if active { [125, 211, 252, 230] } else { [132, 142, 160, 255] },
-            false,
+            true,
         );
     }
 
@@ -516,7 +509,6 @@ pub fn render_virtualcam_key(
         return offline_key("VIRTUAL CAM", SymIcon::CameraWeb);
     }
     let mut pm = Pixmap::new(144, 144).unwrap();
-    fill_black(&mut pm);
 
     let cx = 72.0f32;
     let cy = 54.0f32;
@@ -536,7 +528,7 @@ pub fn render_virtualcam_key(
     let col = if active { [34, 211, 238, 255] } else { [142, 152, 170, 225] };
     draw_symbolic_icon(&mut pm, SymIcon::CameraWeb, cx, cy, 60, col);
 
-    draw_text(&mut pm, "VIRTUAL CAM", 72.0, 107.0, 13.0, 128.0, true, TextAlign::Center, [240, 246, 255, 255], false);
+    draw_text(&mut pm, "VIRTUAL CAM", 72.0, 107.0, 13.0, 128.0, true, TextAlign::Center, [240, 246, 255, 255], true);
     draw_text(
         &mut pm,
         if active { "ACTIVE" } else { "Off" },
@@ -547,7 +539,7 @@ pub fn render_virtualcam_key(
         active,
         TextAlign::Center,
         if active { [34, 211, 238, 255] } else { [132, 142, 160, 255] },
-        false,
+        true,
     );
     draw_hold_progress_ring(&mut pm, hold_progress, [255, 255, 255, 240]);
     pm
@@ -568,7 +560,6 @@ pub fn render_studio_transition_key(
         return offline_key("STUDIO", SymIcon::ViewDual);
     }
     let mut pm = Pixmap::new(144, 144).unwrap();
-    fill_black(&mut pm);
 
     let is_active = match mode {
         "studio_toggle" => studio_mode,
@@ -595,7 +586,7 @@ pub fn render_studio_transition_key(
 
     match mode {
         "studio_toggle" => {
-            draw_text(&mut pm, "STUDIO MODE", 72.0, 106.0, 13.0, 128.0, true, TextAlign::Center, [242, 248, 255, 255], false);
+            draw_text(&mut pm, "STUDIO MODE", 72.0, 106.0, 13.0, 128.0, true, TextAlign::Center, [242, 248, 255, 255], true);
             draw_text(
                 &mut pm,
                 if studio_mode { "ENABLED" } else { "Off" },
@@ -606,22 +597,22 @@ pub fn render_studio_transition_key(
                 studio_mode,
                 TextAlign::Center,
                 if studio_mode { [196, 181, 253, 255] } else { [132, 142, 160, 255] },
-                false,
+                true,
             );
         }
         "set_transition" => {
             let tname = if transition_name.is_empty() { current_transition } else { transition_name };
-            draw_text(&mut pm, tname, 72.0, 106.0, 13.5, 128.0, true, TextAlign::Center, [242, 248, 255, 255], false);
-            draw_text(&mut pm, &format!("{duration_ms} ms"), 72.0, 126.0, 12.0, 120.0, false, TextAlign::Center, [196, 181, 253, 255], false);
+            draw_text(&mut pm, tname, 72.0, 106.0, 13.5, 128.0, true, TextAlign::Center, [242, 248, 255, 255], true);
+            draw_text(&mut pm, &format!("{duration_ms} ms"), 72.0, 126.0, 12.0, 120.0, false, TextAlign::Center, [196, 181, 253, 255], true);
         }
         _ => {
-            draw_text(&mut pm, "TRANSITION", 72.0, 106.0, 13.5, 128.0, true, TextAlign::Center, [242, 248, 255, 255], false);
+            draw_text(&mut pm, "TRANSITION", 72.0, 106.0, 13.5, 128.0, true, TextAlign::Center, [242, 248, 255, 255], true);
             let sub = if studio_mode {
                 format!("{current_transition} · {duration_ms}ms")
             } else {
                 "Enable Studio".to_string()
             };
-            draw_text(&mut pm, &sub, 72.0, 126.0, 11.0, 128.0, false, TextAlign::Center, [196, 181, 253, 255], false);
+            draw_text(&mut pm, &sub, 72.0, 126.0, 11.0, 128.0, false, TextAlign::Center, [196, 181, 253, 255], true);
         }
     }
     pm
@@ -629,21 +620,20 @@ pub fn render_studio_transition_key(
 
 pub fn render_studio_transition_dial(st: &ObsState) -> Pixmap {
     let mut pm = Pixmap::new(200, 100).unwrap();
-    fill_black(&mut pm);
     if !st.connected {
         draw_symbolic_icon(&mut pm, SymIcon::ViewDual, 100.0, 36.0, 26, [112, 120, 136, 210]);
-        draw_text(&mut pm, "OBS Offline", 100.0, 68.0, 13.5, 180.0, true, TextAlign::Center, [156, 166, 184, 255], false);
+        draw_text(&mut pm, "OBS Offline", 100.0, 68.0, 13.5, 180.0, true, TextAlign::Center, [156, 166, 184, 255], true);
         return pm;
     }
     let accent = [167, 139, 250, 255];
     draw_symbolic_icon(&mut pm, SymIcon::ViewDual, 20.0, 20.0, 18, accent);
-    draw_text(&mut pm, "TRANSITION", 34.0, 24.5, 11.5, 96.0, true, TextAlign::Left, accent, false);
-    draw_text(&mut pm, &format!("{} ms", st.transition_duration_ms), 188.0, 24.5, 12.5, 76.0, true, TextAlign::Right, [246, 250, 255, 255], false);
-    draw_text(&mut pm, &st.current_transition, 100.0, 56.0, 16.5, 180.0, true, TextAlign::Center, [255, 255, 255, 255], false);
+    draw_text(&mut pm, "TRANSITION", 34.0, 24.5, 11.5, 96.0, true, TextAlign::Left, accent, true);
+    draw_text(&mut pm, &format!("{} ms", st.transition_duration_ms), 188.0, 24.5, 12.5, 76.0, true, TextAlign::Right, [246, 250, 255, 255], true);
+    draw_text(&mut pm, &st.current_transition, 100.0, 56.0, 16.5, 180.0, true, TextAlign::Center, [255, 255, 255, 255], true);
 
-    // Duration bar (0..2500ms) floating directly on pure #000000
+    // Duration bar (0..2500ms)
     let frac = (st.transition_duration_ms as f32 / 2500.0).clamp(0.0, 1.0);
-    fill_rounded_rect(&mut pm, 14.0, 76.0, 172.0, 7.0, 3.5, [255, 255, 255, 34]);
+    fill_track_pill(&mut pm, 14.0, 76.0, 172.0, 7.0, 3.5, 34);
     fill_rounded_rect(&mut pm, 14.0, 76.0, (172.0 * frac).max(4.0), 7.0, 3.5, accent);
     pm
 }
@@ -665,7 +655,6 @@ pub fn render_media_key(
         );
     }
     let mut pm = Pixmap::new(144, 144).unwrap();
-    fill_black(&mut pm);
 
     let playing = media_state.contains("PLAYING") || media_state.contains("BUFFERING");
     let paused = media_state.contains("PAUSED");
@@ -687,19 +676,19 @@ pub fn render_media_key(
         draw_symbolic_icon(&mut pm, SymIcon::Play, 72.0, 48.0, 54, accent);
     }
 
-    // Sleek progress bar directly on #000000
+    // Sleek progress bar
     let frac = if duration_ms > 0 {
         (cursor_ms as f32 / duration_ms as f32).clamp(0.0, 1.0)
     } else {
         0.0
     };
-    fill_rounded_rect(&mut pm, 16.0, 82.0, 112.0, 6.0, 3.0, [255, 255, 255, 34]);
+    fill_track_pill(&mut pm, 16.0, 82.0, 112.0, 6.0, 3.0, 34);
     if frac > 0.005 {
         fill_rounded_rect(&mut pm, 16.0, 82.0, 112.0 * frac, 6.0, 3.0, accent);
     }
 
     let title = if source_name.is_empty() { "Pick Media" } else { source_name };
-    draw_text(&mut pm, title, 72.0, 108.0, 13.5, 128.0, true, TextAlign::Center, [242, 248, 255, 255], false);
+    draw_text(&mut pm, title, 72.0, 108.0, 13.5, 128.0, true, TextAlign::Center, [242, 248, 255, 255], true);
 
     let time_str = if duration_ms > 0 && time_display == "down" {
         format!("-{}", format_duration_hms((duration_ms - cursor_ms).max(0) as u64))
@@ -712,7 +701,7 @@ pub fn render_media_key(
     } else {
         "Stopped".to_string()
     };
-    draw_text(&mut pm, &time_str, 72.0, 128.0, 12.0, 124.0, true, TextAlign::Center, [172, 184, 204, 255], false);
+    draw_text(&mut pm, &time_str, 72.0, 128.0, 12.0, 124.0, true, TextAlign::Center, [172, 184, 204, 255], true);
     pm
 }
 
@@ -724,7 +713,6 @@ pub fn render_media_dial(
     duration_ms: i64,
 ) -> Pixmap {
     let mut pm = Pixmap::new(200, 100).unwrap();
-    fill_black(&mut pm);
     let playing = media_state.contains("PLAYING");
     let accent = if playing { [74, 222, 128, 255] } else { [129, 140, 248, 255] };
 
@@ -740,7 +728,7 @@ pub fn render_media_dial(
             true,
             TextAlign::Center,
             [156, 166, 184, 255],
-            false,
+            true,
         );
         return pm;
     }
@@ -753,17 +741,18 @@ pub fn render_media_dial(
         18,
         accent,
     );
-    draw_text(&mut pm, source_name, 34.0, 26.0, 13.5, 108.0, true, TextAlign::Left, [244, 248, 255, 255], false);
-    draw_text(&mut pm, if playing { "PLAY" } else { "PAUSE" }, 188.0, 25.0, 11.0, 52.0, true, TextAlign::Right, accent, false);
+    draw_text(&mut pm, source_name, 34.0, 26.0, 13.5, 108.0, true, TextAlign::Left, [244, 248, 255, 255], true);
+    draw_text(&mut pm, if playing { "PLAY" } else { "PAUSE" }, 188.0, 25.0, 11.0, 52.0, true, TextAlign::Right, accent, true);
 
     let frac = if duration_ms > 0 { (cursor_ms as f32 / duration_ms as f32).clamp(0.0, 1.0) } else { 0.0 };
-    fill_rounded_rect(&mut pm, 14.0, 51.0, 172.0, 8.0, 4.0, [255, 255, 255, 34]);
+    fill_track_pill(&mut pm, 14.0, 51.0, 172.0, 8.0, 4.0, 34);
     fill_rounded_rect(&mut pm, 14.0, 51.0, (172.0 * frac).max(4.0), 8.0, 4.0, accent);
     let kx = (14.0 + frac * 172.0).clamp(18.0, 182.0);
-    fill_circle(&mut pm, kx, 55.0, 6.5, [255, 255, 255, 255]);
+    fill_circle(&mut pm, kx, 55.0, 7.2, [0, 0, 0, 180]);
+    fill_circle(&mut pm, kx, 55.0, 6.2, [255, 255, 255, 255]);
 
-    draw_text(&mut pm, &format_duration_hms(cursor_ms.max(0) as u64), 14.0, 83.0, 12.0, 84.0, true, TextAlign::Left, [210, 220, 234, 255], false);
-    draw_text(&mut pm, &format_duration_hms(duration_ms.max(0) as u64), 186.0, 83.0, 12.0, 84.0, false, TextAlign::Right, [138, 148, 166, 255], false);
+    draw_text(&mut pm, &format_duration_hms(cursor_ms.max(0) as u64), 14.0, 83.0, 12.0, 84.0, true, TextAlign::Left, [210, 220, 234, 255], true);
+    draw_text(&mut pm, &format_duration_hms(duration_ms.max(0) as u64), 186.0, 83.0, 12.0, 84.0, false, TextAlign::Right, [138, 148, 166, 255], true);
     pm
 }
 
@@ -777,7 +766,6 @@ pub fn render_filter_key(connected: bool, source_name: &str, filter_name: &str, 
         );
     }
     let mut pm = Pixmap::new(144, 144).unwrap();
-    fill_black(&mut pm);
 
     let col = if enabled { [244, 114, 182, 255] } else { [134, 144, 162, 220] };
     if enabled {
@@ -796,7 +784,7 @@ pub fn render_filter_key(connected: bool, source_name: &str, filter_name: &str, 
         true,
         TextAlign::Center,
         if enabled { [255, 255, 255, 255] } else { [186, 194, 210, 255] },
-        false,
+        true,
     );
     let sub = if !enabled {
         "Off"
@@ -815,7 +803,7 @@ pub fn render_filter_key(connected: bool, source_name: &str, filter_name: &str, 
         false,
         TextAlign::Center,
         if enabled { [249, 168, 212, 235] } else { [124, 132, 148, 255] },
-        false,
+        true,
     );
     pm
 }
@@ -828,7 +816,6 @@ pub fn render_filter_dial(
     enabled: bool,
 ) -> Pixmap {
     let mut pm = Pixmap::new(200, 100).unwrap();
-    fill_black(&mut pm);
     let accent = if enabled { [244, 114, 182, 255] } else { [134, 144, 162, 225] };
 
     if !connected || filter_name.is_empty() {
@@ -843,21 +830,21 @@ pub fn render_filter_dial(
             true,
             TextAlign::Center,
             [156, 166, 184, 255],
-            false,
+            true,
         );
         return pm;
     }
 
     draw_symbolic_icon(&mut pm, SymIcon::FilterGear, 20.0, 21.0, 18, accent);
-    draw_text(&mut pm, filter_name, 34.0, 25.0, 13.5, 116.0, true, TextAlign::Left, [244, 248, 255, 255], false);
-    draw_text(&mut pm, if enabled { "ON" } else { "OFF" }, 188.0, 25.0, 11.5, 36.0, true, TextAlign::Right, accent, false);
+    draw_text(&mut pm, filter_name, 34.0, 25.0, 13.5, 116.0, true, TextAlign::Left, [244, 248, 255, 255], true);
+    draw_text(&mut pm, if enabled { "ON" } else { "OFF" }, 188.0, 25.0, 11.5, 36.0, true, TextAlign::Right, accent, true);
 
     let p_lbl = if param_name.is_empty() { "Press to Toggle" } else { param_name };
-    draw_text(&mut pm, p_lbl, 14.0, 56.0, 12.5, 106.0, false, TextAlign::Left, [176, 188, 208, 255], false);
+    draw_text(&mut pm, p_lbl, 14.0, 56.0, 12.5, 106.0, false, TextAlign::Left, [176, 188, 208, 255], true);
     if !param_name.is_empty() {
-        draw_text(&mut pm, &format!("{value:.2}"), 188.0, 58.0, 18.0, 82.0, true, TextAlign::Right, accent, false);
+        draw_text(&mut pm, &format!("{value:.2}"), 188.0, 58.0, 18.0, 82.0, true, TextAlign::Right, accent, true);
     }
-    draw_text(&mut pm, "Rotate: Adjust · Press: Toggle", 100.0, 85.0, 10.0, 184.0, false, TextAlign::Center, [120, 130, 148, 255], false);
+    draw_text(&mut pm, "Rotate: Adjust · Press: Toggle", 100.0, 85.0, 10.0, 184.0, false, TextAlign::Center, [120, 130, 148, 255], true);
     pm
 }
 
@@ -868,13 +855,12 @@ pub fn render_screenshot_key(connected: bool, target_name: &str, flash: f32) -> 
         return offline_key("SNAPSHOT", SymIcon::CameraPhoto);
     }
     let mut pm = Pixmap::new(144, 144).unwrap();
-    fill_black(&mut pm);
 
     draw_symbolic_icon(&mut pm, SymIcon::CameraPhoto, 72.0, 54.0, 60, [125, 211, 252, 255]);
 
-    draw_text(&mut pm, "SCREENSHOT", 72.0, 108.0, 13.0, 128.0, true, TextAlign::Center, [242, 248, 255, 255], false);
+    draw_text(&mut pm, "SCREENSHOT", 72.0, 108.0, 13.0, 128.0, true, TextAlign::Center, [242, 248, 255, 255], true);
     let sub = if target_name.is_empty() { "Program Scene" } else { target_name };
-    draw_text(&mut pm, sub, 72.0, 127.0, 11.5, 126.0, false, TextAlign::Center, [142, 154, 174, 255], false);
+    draw_text(&mut pm, sub, 72.0, 127.0, 11.5, 126.0, false, TextAlign::Center, [142, 154, 174, 255], true);
 
     if flash > 0.02 {
         fill_rounded_rect(&mut pm, 0.0, 0.0, 144.0, 144.0, 0.0, [255, 255, 255, (215.0 * flash) as u8]);
@@ -897,7 +883,6 @@ pub fn render_collection_profile_key(
         );
     }
     let mut pm = Pixmap::new(144, 144).unwrap();
-    fill_black(&mut pm);
 
     let accent = if kind == "profile" {
         [251, 191, 36, 255]
@@ -911,9 +896,9 @@ pub fn render_collection_profile_key(
     draw_symbolic_icon(&mut pm, SymIcon::FolderProfile, 72.0, 52.0, 58, col);
 
     let hdr = if kind == "profile" { "PROFILE" } else { "COLLECTION" };
-    draw_text(&mut pm, hdr, 72.0, 99.0, 10.5, 120.0, true, TextAlign::Center, col, false);
+    draw_text(&mut pm, hdr, 72.0, 99.0, 10.5, 120.0, true, TextAlign::Center, col, true);
     let lbl = if target_name.is_empty() { "Select..." } else { target_name };
-    draw_text(&mut pm, lbl, 72.0, 121.0, 13.5, 128.0, true, TextAlign::Center, [244, 248, 255, 255], false);
+    draw_text(&mut pm, lbl, 72.0, 121.0, 13.5, 128.0, true, TextAlign::Center, [244, 248, 255, 255], true);
     pm
 }
 
@@ -1051,7 +1036,7 @@ fn build_obs_metric_view(
     }
 }
 
-/// Renders an OBS Live Stats key (144x144) on pure `#000000` black matching Ballista System Metrics:
+/// Renders an OBS Live Stats key (144x144) on a transparent canvas matching Ballista System Metrics:
 /// `0 = Percentage`, `1 = Live Graph`, `2 = Radial Gauge`.
 pub fn render_stats_key(
     st: &ObsState,
@@ -1064,15 +1049,14 @@ pub fn render_stats_key(
         return offline_key("OBS STATS", SymIcon::StatsMonitor);
     }
     let mut pm = Pixmap::new(144, 144).unwrap();
-    fill_black(&mut pm);
     let m = build_obs_metric_view(st, metric_idx, auto_heat, custom_accent);
 
     match style_idx % 3 {
         1 => {
             // LIVE GRAPH (32-sample sparkline + gridlines + tip dot)
             let pad_x = 10.0f32;
-            draw_text(&mut pm, m.short_label, pad_x, 26.0, 16.0, 58.0, true, TextAlign::Left, m.accent, false);
-            draw_text(&mut pm, &m.key_value, 144.0 - pad_x, 27.0, 19.0, 74.0, true, TextAlign::Right, [255, 255, 255, 255], false);
+            draw_text(&mut pm, m.short_label, pad_x, 26.0, 16.0, 58.0, true, TextAlign::Left, m.accent, true);
+            draw_text(&mut pm, &m.key_value, 144.0 - pad_x, 27.0, 19.0, 74.0, true, TextAlign::Right, [255, 255, 255, 255], true);
             draw_metrics_sparkline(
                 &mut pm,
                 pad_x,
@@ -1087,7 +1071,7 @@ pub fn render_stats_key(
                 2.4,
                 true,
             );
-            draw_text(&mut pm, &m.detail_label, 72.0, 136.0, 11.5, 124.0, false, TextAlign::Center, [160, 166, 184, 230], false);
+            draw_text(&mut pm, &m.detail_label, 72.0, 136.0, 11.5, 124.0, false, TextAlign::Center, [160, 166, 184, 230], true);
         }
         2 => {
             // RADIAL GAUGE (270° rounded-cap arc)
@@ -1095,23 +1079,23 @@ pub fn render_stats_key(
             let cy = 67.0f32;
             let radius = 47.0f32;
             let lw = 9.5f32;
-            stroke_arc(&mut pm, cx, cy, radius, 135.0, 270.0, [255, 255, 255, 32], lw);
+            stroke_arc_track(&mut pm, cx, cy, radius, 135.0, 270.0, lw);
             let frac = (m.pct / 100.0).clamp(0.02, 1.0);
             stroke_arc(&mut pm, cx, cy, radius, 135.0, 270.0 * frac, m.accent, lw);
-            draw_text(&mut pm, &m.key_value, cx, cy + 9.0, 26.0, 86.0, true, TextAlign::Center, [255, 255, 255, 255], false);
-            draw_text(&mut pm, m.short_label, cx, 132.0, 14.5, 120.0, true, TextAlign::Center, [192, 198, 218, 255], false);
+            draw_text(&mut pm, &m.key_value, cx, cy + 9.0, 26.0, 86.0, true, TextAlign::Center, [255, 255, 255, 255], true);
+            draw_text(&mut pm, m.short_label, cx, 132.0, 14.5, 120.0, true, TextAlign::Center, [192, 198, 218, 255], true);
         }
         _ => {
             // PERCENTAGE / VALUE + SLEEK PILL BAR
             let pad_x = 14.0f32;
-            draw_text(&mut pm, m.short_label, 72.0, 28.0, 16.5, 126.0, true, TextAlign::Center, m.accent, false);
-            draw_text(&mut pm, &m.key_value, 72.0, 79.0, 34.0, 128.0, true, TextAlign::Center, [255, 255, 255, 255], false);
-            draw_text(&mut pm, &m.detail_label, 72.0, 102.0, 13.0, 120.0, false, TextAlign::Center, [175, 182, 204, 240], false);
+            draw_text(&mut pm, m.short_label, 72.0, 28.0, 16.5, 126.0, true, TextAlign::Center, m.accent, true);
+            draw_text(&mut pm, &m.key_value, 72.0, 79.0, 34.0, 128.0, true, TextAlign::Center, [255, 255, 255, 255], true);
+            draw_text(&mut pm, &m.detail_label, 72.0, 102.0, 13.0, 120.0, false, TextAlign::Center, [175, 182, 204, 240], true);
 
             let bar_w = 144.0 - pad_x * 2.0;
             let bar_h = 10.0f32;
             let bar_y = 118.0f32;
-            fill_rounded_rect(&mut pm, pad_x, bar_y, bar_w, bar_h, 5.0, [255, 255, 255, 36]);
+            fill_track_pill(&mut pm, pad_x, bar_y, bar_w, bar_h, 5.0, 36);
             let fill_w = (bar_w * (m.pct / 100.0).clamp(0.0, 1.0)).max(bar_h).min(bar_w);
             fill_rounded_rect(&mut pm, pad_x, bar_y, fill_w, bar_h, 5.0, m.accent);
         }
@@ -1119,7 +1103,7 @@ pub fn render_stats_key(
     pm
 }
 
-/// Renders an OBS Live Stats Stream Deck + Dial card (200x100) on pure `#000000` black
+/// Renders an OBS Live Stats Stream Deck + Dial card (200x100) on a transparent canvas
 /// matching Ballista System Metrics' 3 styles + 4 bottom pagination dots.
 pub fn render_stats_dial(
     st: &ObsState,
@@ -1129,10 +1113,9 @@ pub fn render_stats_dial(
     custom_accent: [u8; 4],
 ) -> Pixmap {
     let mut pm = Pixmap::new(200, 100).unwrap();
-    fill_black(&mut pm);
     if !st.connected {
         draw_symbolic_icon(&mut pm, SymIcon::StatsMonitor, 100.0, 36.0, 24, [112, 120, 136, 210]);
-        draw_text(&mut pm, "OBS Stats · Offline", 100.0, 68.0, 13.0, 182.0, true, TextAlign::Center, [156, 166, 184, 255], false);
+        draw_text(&mut pm, "OBS Stats · Offline", 100.0, 68.0, 13.0, 182.0, true, TextAlign::Center, [156, 166, 184, 255], true);
         return pm;
     }
 
@@ -1147,35 +1130,35 @@ pub fn render_stats_dial(
             let cx = pad_x + r + 8.0;
             let cy = 47.0f32;
             let lw = 6.5f32;
-            stroke_arc(&mut pm, cx, cy, r, 135.0, 270.0, [255, 255, 255, 32], lw);
+            stroke_arc_track(&mut pm, cx, cy, r, 135.0, 270.0, lw);
             let frac = (m.pct / 100.0).clamp(0.02, 1.0);
             stroke_arc(&mut pm, cx, cy, r, 135.0, 270.0 * frac, m.accent, lw);
-            draw_text(&mut pm, &m.key_value, cx, cy + 6.0, 16.5, r * 1.9, true, TextAlign::Center, [255, 255, 255, 255], false);
+            draw_text(&mut pm, &m.key_value, cx, cy + 6.0, 16.5, r * 1.9, true, TextAlign::Center, [255, 255, 255, 255], true);
 
             let rx = cx + r + 14.0;
             let rw = (200.0 - rx - pad_x).max(40.0);
-            draw_text(&mut pm, m.short_label, rx, 28.0, 15.0, rw, true, TextAlign::Left, m.accent, false);
-            draw_text(&mut pm, &m.detail_label, rx, 50.0, 13.5, rw, false, TextAlign::Left, [220, 224, 240, 255], false);
-            draw_text(&mut pm, &m.peak_label, rx, 70.0, 11.5, rw, false, TextAlign::Left, [156, 162, 184, 255], false);
+            draw_text(&mut pm, m.short_label, rx, 28.0, 15.0, rw, true, TextAlign::Left, m.accent, true);
+            draw_text(&mut pm, &m.detail_label, rx, 50.0, 13.5, rw, false, TextAlign::Left, [220, 224, 240, 255], true);
+            draw_text(&mut pm, &m.peak_label, rx, 70.0, 11.5, rw, false, TextAlign::Left, [156, 162, 184, 255], true);
         }
         0 => {
             // PERCENTAGE / VALUE + BIG BAR + DETAIL
-            draw_text(&mut pm, m.short_label, pad_x, 22.0, 14.5, 80.0, true, TextAlign::Left, m.accent, false);
-            draw_text(&mut pm, &m.detail_label, 200.0 - pad_x, 22.0, 12.5, 96.0, false, TextAlign::Right, [190, 194, 214, 255], false);
-            draw_text(&mut pm, &m.display_value, 100.0, 57.0, 28.0, 176.0, true, TextAlign::Center, [255, 255, 255, 255], false);
+            draw_text(&mut pm, m.short_label, pad_x, 22.0, 14.5, 80.0, true, TextAlign::Left, m.accent, true);
+            draw_text(&mut pm, &m.detail_label, 200.0 - pad_x, 22.0, 12.5, 96.0, false, TextAlign::Right, [190, 194, 214, 255], true);
+            draw_text(&mut pm, &m.display_value, 100.0, 57.0, 28.0, 176.0, true, TextAlign::Center, [255, 255, 255, 255], true);
 
             let bar_h = 8.0f32;
             let bar_y = 74.0f32;
             let bar_w = 200.0 - pad_x * 2.0;
-            fill_rounded_rect(&mut pm, pad_x, bar_y, bar_w, bar_h, 4.0, [255, 255, 255, 36]);
+            fill_track_pill(&mut pm, pad_x, bar_y, bar_w, bar_h, 4.0, 36);
             let fill_w = (bar_w * (m.pct / 100.0).clamp(0.0, 1.0)).max(bar_h).min(bar_w);
             fill_rounded_rect(&mut pm, pad_x, bar_y, fill_w, bar_h, 4.0, m.accent);
         }
         _ => {
             // LIVE GRAPH (64-sample sparkline + gridlines + glowing white live tip dot)
-            draw_text(&mut pm, m.short_label, pad_x, 22.0, 15.0, 56.0, true, TextAlign::Left, m.accent, false);
-            draw_text(&mut pm, &m.detail_label, pad_x + 48.0, 22.0, 12.5, 62.0, false, TextAlign::Left, [188, 192, 212, 255], false);
-            draw_text(&mut pm, &m.display_value, 200.0 - pad_x, 23.0, 17.5, 88.0, true, TextAlign::Right, [255, 255, 255, 255], false);
+            draw_text(&mut pm, m.short_label, pad_x, 22.0, 15.0, 56.0, true, TextAlign::Left, m.accent, true);
+            draw_text(&mut pm, &m.detail_label, pad_x + 48.0, 22.0, 12.5, 62.0, false, TextAlign::Left, [188, 192, 212, 255], true);
+            draw_text(&mut pm, &m.display_value, 200.0 - pad_x, 23.0, 17.5, 88.0, true, TextAlign::Right, [255, 255, 255, 255], true);
 
             draw_metrics_sparkline(
                 &mut pm,
@@ -1202,9 +1185,11 @@ pub fn render_stats_dial(
     for i in 0..dot_count {
         let dx = start_dx + i as f32 * dot_gap;
         if i == (metric_idx % dot_count) {
+            fill_circle(&mut pm, dx, dot_y, 3.8, [0, 0, 0, 110]);
             fill_circle(&mut pm, dx, dot_y, 2.9, m.accent);
         } else {
-            fill_circle(&mut pm, dx, dot_y, 2.0, [255, 255, 255, 68]);
+            fill_circle(&mut pm, dx, dot_y, 2.9, [0, 0, 0, 100]);
+            fill_circle(&mut pm, dx, dot_y, 2.0, [255, 255, 255, 76]);
         }
     }
     pm

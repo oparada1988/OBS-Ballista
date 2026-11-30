@@ -107,22 +107,17 @@ fn rasterize_alpha_mask(icon: SymIcon, size_px: u32) -> Option<Arc<Vec<u8>>> {
     Some(arc)
 }
 
-/// Composites a crisp monochrome symbolic SVG centered at `(cx, cy)` tinted to `rgba`.
-pub fn draw_symbolic_icon(
+fn composite_mask(
     pm: &mut Pixmap,
-    icon: SymIcon,
+    mask: &[u8],
+    s: i32,
     cx: f32,
     cy: f32,
-    size_px: u32,
     rgba: [u8; 4],
 ) {
     if rgba[3] == 0 {
         return;
     }
-    let Some(mask) = rasterize_alpha_mask(icon, size_px) else {
-        return;
-    };
-    let s = size_px.clamp(8, 256) as i32;
     let pw = pm.width() as i32;
     let ph = pm.height() as i32;
     let x0 = (cx - s as f32 * 0.5).round() as i32;
@@ -159,12 +154,38 @@ pub fn draw_symbolic_icon(
             let db = dst[idx + 2] as f32;
             let da = dst[idx + 3] as f32;
 
-            dst[idx] = (sr * alpha + dr * inv).min(255.0) as u8;
-            dst[idx + 1] = (sg * alpha + dg * inv).min(255.0) as u8;
-            dst[idx + 2] = (sb * alpha + db * inv).min(255.0) as u8;
-            dst[idx + 3] = (255.0 * alpha + da * inv).min(255.0) as u8;
+            let new_a = (255.0 * alpha + da * inv).round().clamp(0.0, 255.0) as u8;
+            dst[idx] = (sr * alpha + dr * inv).round().clamp(0.0, new_a as f32) as u8;
+            dst[idx + 1] = (sg * alpha + dg * inv).round().clamp(0.0, new_a as f32) as u8;
+            dst[idx + 2] = (sb * alpha + db * inv).round().clamp(0.0, new_a as f32) as u8;
+            dst[idx + 3] = new_a;
         }
     }
+}
+
+/// Composites a crisp monochrome symbolic SVG centered at `(cx, cy)` tinted to `rgba`,
+/// with a subtle dark drop shadow that stays invisible on `#000000` black while keeping
+/// icons legible over custom key background colors and patterned Touch Strip wallpapers.
+pub fn draw_symbolic_icon(
+    pm: &mut Pixmap,
+    icon: SymIcon,
+    cx: f32,
+    cy: f32,
+    size_px: u32,
+    rgba: [u8; 4],
+) {
+    if rgba[3] == 0 {
+        return;
+    }
+    let Some(mask) = rasterize_alpha_mask(icon, size_px) else {
+        return;
+    };
+    let s = size_px.clamp(8, 256) as i32;
+    let shadow_a = ((rgba[3] as f32) * 0.48).round().clamp(0.0, 255.0) as u8;
+    if shadow_a > 6 {
+        composite_mask(pm, &mask, s, cx + 0.8, cy + 1.4, [0, 0, 0, shadow_a]);
+    }
+    composite_mask(pm, &mask, s, cx, cy, rgba);
 }
 
 #[cfg(test)]

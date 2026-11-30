@@ -1,6 +1,6 @@
 [package]
 name = "ballista-obs"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2024"
 description = "Flagship native Rust OBS Studio plugin for Ballista with 30 FPS live VU meters, unified Key & Stream Deck + Dial controls, and full broadcast suite"
 authors = ["oparada1988"]

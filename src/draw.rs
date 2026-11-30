@@ -320,10 +320,11 @@ pub fn blit_rgb_into_rect(
             let r = rgb[sidx] as f32;
             let g = rgb[sidx + 1] as f32;
             let b = rgb[sidx + 2] as f32;
-            data[didx] = (r * a + data[didx] as f32 * inv).clamp(0.0, 255.0) as u8;
-            data[didx + 1] = (g * a + data[didx + 1] as f32 * inv).clamp(0.0, 255.0) as u8;
-            data[didx + 2] = (b * a + data[didx + 2] as f32 * inv).clamp(0.0, 255.0) as u8;
-            data[didx + 3] = 255;
+            let new_a = (255.0 * a + data[didx + 3] as f32 * inv).round().clamp(0.0, 255.0) as u8;
+            data[didx] = (r * a + data[didx] as f32 * inv).round().clamp(0.0, new_a as f32) as u8;
+            data[didx + 1] = (g * a + data[didx + 1] as f32 * inv).round().clamp(0.0, new_a as f32) as u8;
+            data[didx + 2] = (b * a + data[didx + 2] as f32 * inv).round().clamp(0.0, new_a as f32) as u8;
+            data[didx + 3] = new_a;
         }
     }
 }
@@ -476,10 +477,11 @@ fn blend_rgba8(pm: &mut Pixmap, x: i32, y: i32, r: u8, g: u8, b: u8, alpha: f32)
     let data = pm.data_mut();
     let a = alpha.clamp(0.0, 1.0);
     let inv = 1.0 - a;
-    data[idx] = (r as f32 * a + data[idx] as f32 * inv).round().clamp(0.0, 255.0) as u8;
-    data[idx + 1] = (g as f32 * a + data[idx + 1] as f32 * inv).round().clamp(0.0, 255.0) as u8;
-    data[idx + 2] = (b as f32 * a + data[idx + 2] as f32 * inv).round().clamp(0.0, 255.0) as u8;
-    data[idx + 3] = (255.0 * a + data[idx + 3] as f32 * inv).round().clamp(0.0, 255.0) as u8;
+    let new_a = (255.0 * a + data[idx + 3] as f32 * inv).round().clamp(0.0, 255.0) as u8;
+    data[idx] = (r as f32 * a + data[idx] as f32 * inv).round().clamp(0.0, new_a as f32) as u8;
+    data[idx + 1] = (g as f32 * a + data[idx + 1] as f32 * inv).round().clamp(0.0, new_a as f32) as u8;
+    data[idx + 2] = (b as f32 * a + data[idx + 2] as f32 * inv).round().clamp(0.0, new_a as f32) as u8;
+    data[idx + 3] = new_a;
 }
 
 pub fn draw_text(
@@ -534,27 +536,26 @@ pub fn draw_text(
     };
 
     if shadow {
-        render_pass(pm, 1.0, 1.4, [0, 0, 0, ((rgba[3] as f32) * 0.72) as u8]);
+        render_pass(pm, 0.8, 1.3, [0, 0, 0, ((rgba[3] as f32) * 0.82) as u8]);
     }
     render_pass(pm, 0.0, 0.0, rgba);
 }
 
-// --- Pure Black LCD & Borderless Active Accent Gradient Helpers ---
+// --- Transparent Overlay & Borderless Active Accent Gradient Helpers ---
 
-/// Fills the entire pixmap with opaque pure `#000000` black (blends invisibly with Stream Deck LCD).
-pub fn fill_black(pm: &mut Pixmap) {
-    pm.fill(Color::BLACK);
-}
-
-/// Paints a smooth, borderless top-to-black vertical accent wash across the full key
-/// (rich accent glow at the top melting seamlessly into pure `#000000` black at the bottom).
+/// Paints a smooth, transparent-alpha vertical accent wash across the full key
+/// (rich accent glow at the top fading cleanly to alpha=0 at the bottom so custom
+/// key background colors show seamlessly underneath, and default `#000000` hardware
+/// black looks identical to a top-to-black wash).
 pub fn draw_active_accent_wash(pm: &mut Pixmap, accent: [u8; 4], strength: f32) {
     let w = pm.width() as f32;
     let h = pm.height() as f32;
     let s = strength.clamp(0.0, 0.75);
-    let top = lerp_rgba([0, 0, 0, 255], accent, s);
-    let mid = lerp_rgba([0, 0, 0, 255], accent, s * 0.34);
-    let bot = [0, 0, 0, 255];
+    let top_a = (255.0 * s).round().clamp(0.0, 255.0) as u8;
+    let mid_a = (255.0 * s * 0.34).round().clamp(0.0, 255.0) as u8;
+    let top = [accent[0], accent[1], accent[2], top_a];
+    let mid = [accent[0], accent[1], accent[2], mid_a];
+    let bot = [accent[0], accent[1], accent[2], 0];
     fill_linear_gradient(
         pm,
         0.0,
@@ -566,6 +567,19 @@ pub fn draw_active_accent_wash(pm: &mut Pixmap, accent: [u8; 4], strength: f32) 
         (0.0, h),
         &[(0.0, top), (0.58, mid), (1.0, bot)],
     );
+}
+
+/// Paints a translucent meter/fader trough that stays invisible on pure black LCDs
+/// while keeping bars & faders crisp and legible over bright or patterned wallpapers.
+pub fn fill_track_pill(pm: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, r: f32, highlight_alpha: u8) {
+    fill_rounded_rect(pm, x, y, w, h, r, [0, 0, 0, 122]);
+    fill_rounded_rect(pm, x, y, w, h, r, [255, 255, 255, highlight_alpha]);
+}
+
+/// Paints a radial gauge background arc with dark translucent backing for wallpaper legibility.
+pub fn stroke_arc_track(pm: &mut Pixmap, cx: f32, cy: f32, r: f32, start_deg: f32, sweep_deg: f32, stroke_w: f32) {
+    stroke_arc(pm, cx, cy, r, start_deg, sweep_deg, [0, 0, 0, 112], stroke_w + 1.4);
+    stroke_arc(pm, cx, cy, r, start_deg, sweep_deg, [255, 255, 255, 34], stroke_w);
 }
 
 /// Atomically writes a resting PNG snapshot for `SetMedia` so Ballista saves a crisp static thumbnail.

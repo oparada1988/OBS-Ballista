@@ -1,7 +1,7 @@
 use crate::dbfs::{db_to_percent, format_db, AudioAnimState};
 use crate::draw::{
-    draw_active_accent_wash, draw_text, fill_black, fill_circle, fill_linear_gradient,
-    fill_rounded_rect, lerp_rgba, stroke_circle, stroke_line, TextAlign,
+    draw_active_accent_wash, draw_text, fill_circle, fill_linear_gradient, fill_rounded_rect,
+    fill_track_pill, lerp_rgba, stroke_circle, stroke_line, TextAlign,
 };
 use crate::icons::{draw_symbolic_icon, SymIcon};
 use tiny_skia::Pixmap;
@@ -71,11 +71,11 @@ fn vu_color_at(f: f32) -> [u8; 4] {
     }
 }
 
-/// Renders a clean mute-only 144x144 Source Audio LCD Key on pure `#000000` black
-/// using real monochrome symbolic icons (zero VU meter, zero box borders).
+/// Renders a clean mute-only 144x144 Source Audio LCD Key on a transparent canvas
+/// using real monochrome symbolic icons (zero VU meter, zero box borders) so custom
+/// key background colors show seamlessly underneath (and pure `#000000` black by default).
 pub fn render_audio_key(p: &AudioRenderParams<'_>) -> Pixmap {
     let mut pm = Pixmap::new(144, 144).unwrap();
-    fill_black(&mut pm);
 
     let mic = is_mic_like(p.source_name, p.input_kind);
 
@@ -83,15 +83,15 @@ pub fn render_audio_key(p: &AudioRenderParams<'_>) -> Pixmap {
         let ic = if mic { SymIcon::Mic } else { SymIcon::VolumeHigh };
         draw_symbolic_icon(&mut pm, ic, 72.0, 54.0, 56, [88, 96, 112, 200]);
         let title = if p.source_name.is_empty() { "SOURCE AUDIO" } else { p.source_name };
-        draw_text(&mut pm, title, 72.0, 106.0, 13.5, 128.0, true, TextAlign::Center, [176, 184, 200, 255], false);
-        draw_text(&mut pm, "OBS Offline", 72.0, 125.0, 11.5, 126.0, false, TextAlign::Center, [108, 116, 132, 255], false);
+        draw_text(&mut pm, title, 72.0, 106.0, 13.5, 128.0, true, TextAlign::Center, [176, 184, 200, 255], true);
+        draw_text(&mut pm, "OBS Offline", 72.0, 125.0, 11.5, 126.0, false, TextAlign::Center, [108, 116, 132, 255], true);
         return pm;
     }
 
     if p.source_name.is_empty() {
         draw_symbolic_icon(&mut pm, SymIcon::VolumeHigh, 72.0, 54.0, 58, [56, 189, 248, 245]);
-        draw_text(&mut pm, "SOURCE AUDIO", 72.0, 106.0, 13.5, 128.0, true, TextAlign::Center, [238, 244, 252, 255], false);
-        draw_text(&mut pm, "Pick Source", 72.0, 125.0, 11.5, 126.0, false, TextAlign::Center, [132, 142, 160, 255], false);
+        draw_text(&mut pm, "SOURCE AUDIO", 72.0, 106.0, 13.5, 128.0, true, TextAlign::Center, [238, 244, 252, 255], true);
+        draw_text(&mut pm, "Pick Source", 72.0, 125.0, 11.5, 126.0, false, TextAlign::Center, [132, 142, 160, 255], true);
         return pm;
     }
 
@@ -119,7 +119,7 @@ pub fn render_audio_key(p: &AudioRenderParams<'_>) -> Pixmap {
         true,
         TextAlign::Center,
         [248, 250, 255, 255],
-        false,
+        true,
     );
 
     let sub = if p.muted {
@@ -139,22 +139,22 @@ pub fn render_audio_key(p: &AudioRenderParams<'_>) -> Pixmap {
     } else {
         [152, 166, 188, 255]
     };
-    draw_text(&mut pm, &sub, 72.0, 128.0, 11.5, 128.0, p.muted, TextAlign::Center, sub_col, false);
+    draw_text(&mut pm, &sub, 72.0, 128.0, 11.5, 128.0, p.muted, TextAlign::Center, sub_col, true);
     pm
 }
 
-/// Renders a 200x100 live Stream Deck + / + XL Touchscreen Mixer Strip on pure `#000000` black
-/// with selectable `Smooth Stereo Bars` (default) or `Segmented LED Console` VU meter.
+/// Renders a 200x100 live Stream Deck + / + XL Touchscreen Mixer Strip on a transparent canvas
+/// with selectable `Smooth Stereo Bars` (default) or `Segmented LED Console` VU meter so
+/// Touch Strip wallpapers and custom dial background colors show seamlessly underneath.
 pub fn render_audio_dial(p: &AudioRenderParams<'_>) -> Pixmap {
     let mut pm = Pixmap::new(200, 100).unwrap();
-    fill_black(&mut pm);
 
     let mic = is_mic_like(p.source_name, p.input_kind);
 
     if !p.connected || p.source_name.is_empty() {
         draw_symbolic_icon(&mut pm, SymIcon::VolumeHigh, 100.0, 36.0, 24, [112, 120, 136, 210]);
         let msg = if !p.connected { "OBS Offline" } else { "Select Audio Source" };
-        draw_text(&mut pm, msg, 100.0, 68.0, 13.5, 184.0, true, TextAlign::Center, [156, 166, 184, 255], false);
+        draw_text(&mut pm, msg, 100.0, 68.0, 13.5, 184.0, true, TextAlign::Center, [156, 166, 184, 255], true);
         return pm;
     }
 
@@ -189,11 +189,11 @@ pub fn render_audio_dial(p: &AudioRenderParams<'_>) -> Pixmap {
         true,
         TextAlign::Left,
         [244, 248, 255, 255],
-        false,
+        true,
     );
 
     if let Some(mbadge) = has_mon {
-        draw_text(&mut pm, mbadge, 124.0, 24.0, 10.0, 28.0, true, TextAlign::Center, [56, 189, 248, 255], false);
+        draw_text(&mut pm, mbadge, 124.0, 24.0, 10.0, 28.0, true, TextAlign::Center, [56, 189, 248, 255], true);
     }
 
     let right_text = if p.anim.clip_glow > 0.35 && mb < 0.5 {
@@ -214,7 +214,7 @@ pub fn render_audio_dial(p: &AudioRenderParams<'_>) -> Pixmap {
     } else {
         [186, 230, 253, 255]
     };
-    draw_text(&mut pm, &right_text, 190.0, 24.5, 12.5, 56.0, true, TextAlign::Right, right_col, false);
+    draw_text(&mut pm, &right_text, 190.0, 24.5, 12.5, 56.0, true, TextAlign::Right, right_col, true);
 
     // Center: Twin Live Horizontal Stereo VU Meters (L & R) — Smooth Stereo Bars OR Segmented LED Console
     let vu_x = 12.0f32;
@@ -224,7 +224,7 @@ pub fn render_audio_dial(p: &AudioRenderParams<'_>) -> Pixmap {
     match p.style {
         VuStyle::SmoothBars => {
             let draw_smooth_bar = |pm: &mut Pixmap, by: f32, level: f32, peak: f32, ghost: f32| {
-                fill_rounded_rect(pm, vu_x, by, vu_w, bar_h, 3.5, [255, 255, 255, 24]);
+                fill_track_pill(pm, vu_x, by, vu_w, bar_h, 3.5, 28);
                 if level > 0.005 {
                     let fw = (level.clamp(0.0, 1.0) * vu_w).max(2.0);
                     fill_linear_gradient(
@@ -275,7 +275,7 @@ pub fn render_audio_dial(p: &AudioRenderParams<'_>) -> Pixmap {
             // Subtle OBS threshold ticks at -20dB (0.667) and -9dB (0.85)
             for frac in [0.667f32, 0.85] {
                 let tx = vu_x + frac * vu_w;
-                stroke_line(&mut pm, tx, 37.0, tx, 65.0, [255, 255, 255, 42], 1.0);
+                stroke_line(&mut pm, tx, 37.0, tx, 65.0, [255, 255, 255, 48], 1.0);
             }
         }
         VuStyle::LedConsole => {
@@ -299,20 +299,20 @@ pub fn render_audio_dial(p: &AudioRenderParams<'_>) -> Pixmap {
                 for s in 0..SEGMENTS {
                     let sx = vu_x + s as f32 * (seg_w + gap);
                     let frac = (s as f32 + 0.5) / SEGMENTS as f32;
-                    let col = if s < lit_count {
-                        vu_color_at(frac)
+                    if s < lit_count {
+                        fill_rounded_rect(pm, sx, by, seg_w, bar_h, 1.8, vu_color_at(frac));
                     } else if peak_idx == Some(s) {
-                        if frac >= 0.90 {
+                        let pcol = if frac >= 0.90 {
                             [255, 92, 92, 255]
                         } else {
                             [255, 255, 255, 245]
-                        }
+                        };
+                        fill_rounded_rect(pm, sx, by, seg_w, bar_h, 1.8, pcol);
                     } else if s < ghost_count {
-                        [245, 158, 11, (205.0 * pulse * mb) as u8]
+                        fill_rounded_rect(pm, sx, by, seg_w, bar_h, 1.8, [245, 158, 11, (205.0 * pulse * mb) as u8]);
                     } else {
-                        [255, 255, 255, 22]
-                    };
-                    fill_rounded_rect(pm, sx, by, seg_w, bar_h, 1.8, col);
+                        fill_track_pill(pm, sx, by, seg_w, bar_h, 1.8, 26);
+                    }
                 }
             };
 
@@ -321,19 +321,19 @@ pub fn render_audio_dial(p: &AudioRenderParams<'_>) -> Pixmap {
         }
     }
 
-    // Bottom: Interactive OBS Logarithmic Volume Fader Track + Crisp White Knob on pure #000000
+    // Bottom: Interactive OBS Logarithmic Volume Fader Track + Crisp White Knob
     let fader_y = 80.0f32;
     let fader_pct = p.anim.fader_blend.clamp(0.0, 1.0);
     let target_pct = db_to_percent(p.volume_db) as f32;
     let shown_pct = if p.anim.initialized { fader_pct } else { target_pct };
 
-    fill_rounded_rect(&mut pm, vu_x, fader_y - 3.5, vu_w, 7.0, 3.5, [255, 255, 255, 34]);
+    fill_track_pill(&mut pm, vu_x, fader_y - 3.5, vu_w, 7.0, 3.5, 34);
     let rail_col = lerp_rgba([56, 189, 248, 255], [239, 68, 68, 215], mb);
     let fw = (shown_pct * vu_w).max(2.0);
     fill_rounded_rect(&mut pm, vu_x, fader_y - 3.5, fw, 7.0, 3.5, rail_col);
 
     let knob_x = (vu_x + shown_pct * vu_w).clamp(vu_x + 6.0, vu_x + vu_w - 6.0);
-    fill_circle(&mut pm, knob_x, fader_y, 7.2, [0, 0, 0, 255]);
+    fill_circle(&mut pm, knob_x, fader_y, 7.2, [0, 0, 0, 220]);
     stroke_circle(&mut pm, knob_x, fader_y, 6.0, [255, 255, 255, 255], 2.4);
 
     pm
