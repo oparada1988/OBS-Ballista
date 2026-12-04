@@ -14,7 +14,7 @@ A flagship native Rust OBS Studio control suite built for **[Ballista](https://g
 - **Muted-Mic Activity Alert**: Detects pre-fader mic input while muted on Source Audio dials and pulses an amber warning so you never talk on mute again.
 - **Full Broadcast Suite (15 Unified Actions)**:
   - **Source Audio** (Key: clean mute / PTM / PTT / monitor control; Dial: 30 FPS interactive stereo VU mixer strip with logarithmic OBS fader & tap-to-mute)
-  - **Scene** (Key & Dial: live Ballista accent color on Program, Studio Mode Preview support, optional live scene thumbnails, dial scene carousel)
+  - **Scene** (Key & Dial: live Ballista accent color on Program, Studio Mode Preview support, dial scene carousel)
   - **Source Visibility** (top-level sources & nested OBS Groups with auto-rename sync)
   - **Stream / Record / Virtual Camera** (animated radiating broadcast waves on Stream, breathing glow on Record & Virtual Cam, live uptime & bitrate, optional Long-Press safety lock with circular hold-progress ring)
   - **Record Pause**, **Chapter Marker** (Hybrid MP4 + auto-numbering + ripple), **Replay Buffer** (Smart Tap=Save / Hold=Stop + animated "CLIP SAVED!" burst)

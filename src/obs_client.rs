@@ -178,13 +178,6 @@ fn push_hist(q: &mut VecDeque<f32>, val: f32) {
     q.push_back(val);
 }
 
-#[derive(Debug, Clone)]
-pub struct SceneThumb {
-    pub width: u32,
-    pub height: u32,
-    pub rgb: Arc<Vec<u8>>,
-}
-
 #[derive(Debug, Clone, Default)]
 pub struct ObsState {
     pub connected: bool,
@@ -212,7 +205,6 @@ pub struct ObsState {
     pub replay_active: bool,
     pub virtualcam_active: bool,
     pub stats: ObsStats,
-    pub scene_thumbnails: HashMap<String, SceneThumb>,
 }
 
 impl ObsState {
@@ -300,7 +292,6 @@ pub struct ObsClient {
     pub config: Arc<RwLock<ObsConfig>>,
     cmd_tx: mpsc::UnboundedSender<ClientCmd>,
     meters_wanted: Arc<AtomicBool>,
-    watched_thumb_scenes: Arc<Mutex<HashSet<String>>>,
     watched_media_inputs: Arc<Mutex<HashSet<String>>>,
     started_at: Instant,
     reconnect_notify: Arc<Notify>,
@@ -316,7 +307,6 @@ impl ObsClient {
         let config = Arc::new(RwLock::new(initial_config));
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
         let meters_wanted = Arc::new(AtomicBool::new(false));
-        let watched_thumb_scenes = Arc::new(Mutex::new(HashSet::new()));
         let watched_media_inputs = Arc::new(Mutex::new(HashSet::new()));
         let started_at = Instant::now();
         let reconnect_notify = Arc::new(Notify::new());
@@ -327,7 +317,6 @@ impl ObsClient {
             config: config.clone(),
             cmd_tx,
             meters_wanted: meters_wanted.clone(),
-            watched_thumb_scenes: watched_thumb_scenes.clone(),
             watched_media_inputs: watched_media_inputs.clone(),
             started_at,
             reconnect_notify: reconnect_notify.clone(),
@@ -365,12 +354,7 @@ impl ObsClient {
         }
     }
 
-    pub fn set_watched_scenes_and_media(
-        &self,
-        thumb_scenes: HashSet<String>,
-        media_inputs: HashSet<String>,
-    ) {
-        *self.watched_thumb_scenes.lock().unwrap() = thumb_scenes;
+    pub fn set_watched_media_inputs(&self, media_inputs: HashSet<String>) {
         *self.watched_media_inputs.lock().unwrap() = media_inputs;
     }
 
@@ -581,14 +565,12 @@ impl ObsClient {
                     client_h.hydrate_all(&notify_h).await;
                     let mut tick = tokio::time::interval(Duration::from_millis(1000));
                     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-                    let mut thumb_counter = 0u64;
                     while !stop_h.load(Ordering::SeqCst) {
                         tick.tick().await;
                         if stop_h.load(Ordering::SeqCst) {
                             break;
                         }
-                        client_h.poll_telemetry(&notify_h, thumb_counter).await;
-                        thumb_counter = thumb_counter.wrapping_add(1);
+                        client_h.poll_telemetry(&notify_h).await;
                     }
                 });
             }
@@ -1043,11 +1025,7 @@ impl ObsClient {
             .insert(source_name.to_string(), list);
     }
 
-    async fn poll_telemetry(
-        &self,
-        notify_tx: &mpsc::UnboundedSender<ObsNotification>,
-        tick_num: u64,
-    ) {
+    async fn poll_telemetry(&self, notify_tx: &mpsc::UnboundedSender<ObsNotification>) {
         let mut changed = false;
 
         // 1. Live OBS Stats
@@ -1142,52 +1120,6 @@ impl ObsClient {
                     inp.media_cursor_ms = ms.get("mediaCursor").and_then(|v| v.as_i64()).unwrap_or(0);
                     inp.media_duration_ms = ms.get("mediaDuration").and_then(|v| v.as_i64()).unwrap_or(0);
                     changed = true;
-                }
-            }
-        }
-
-        // 4. Optional Live Scene Thumbnails (every 2 seconds only for scenes with thumbnails enabled)
-        if tick_num % 2 == 0 {
-            let thumb_watch: Vec<String> = self
-                .watched_thumb_scenes
-                .lock()
-                .unwrap()
-                .iter()
-                .cloned()
-                .collect();
-            for scene in thumb_watch {
-                if let Ok(res) = self
-                    .request(
-                        "GetSourceScreenshot",
-                        Some(json!({
-                            "sourceName": scene,
-                            "imageFormat": "jpeg",
-                            "imageWidth": 144,
-                            "imageHeight": 81,
-                            "imageCompressionQuality": 72
-                        })),
-                    )
-                    .await
-                {
-                    if let Some(data_url) = res.get("imageData").and_then(|v| v.as_str()) {
-                        if let Some(b64) = data_url.split(',').nth(1) {
-                            if let Some(bytes) = decode_base64_local(b64) {
-                                if let Ok(img) = image::load_from_memory(&bytes) {
-                                    let rgb = img.to_rgb8();
-                                    let (w, h) = rgb.dimensions();
-                                    self.state.write().unwrap().scene_thumbnails.insert(
-                                        scene.clone(),
-                                        SceneThumb {
-                                            width: w,
-                                            height: h,
-                                            rgb: Arc::new(rgb.into_raw()),
-                                        },
-                                    );
-                                    changed = true;
-                                }
-                            }
-                        }
-                    }
                 }
             }
         }
@@ -1671,45 +1603,6 @@ fn compute_obs_auth(password: &str, salt: &str, challenge: &str) -> String {
     h2.update(secret.as_bytes());
     h2.update(challenge.as_bytes());
     encode_base64(&h2.finalize())
-}
-
-fn decode_base64_local(input: &str) -> Option<Vec<u8>> {
-    const TABLE: [i8; 256] = {
-        let mut t = [-1i8; 256];
-        let mut i = 0u8;
-        while i < 26 {
-            t[(b'A' + i) as usize] = i as i8;
-            t[(b'a' + i) as usize] = (i + 26) as i8;
-            i += 1;
-        }
-        let mut d = 0u8;
-        while d < 10 {
-            t[(b'0' + d) as usize] = (d + 52) as i8;
-            d += 1;
-        }
-        t[b'+' as usize] = 62;
-        t[b'/' as usize] = 63;
-        t
-    };
-    let mut out = Vec::with_capacity((input.len() * 3) / 4);
-    let mut buf: u32 = 0;
-    let mut bits: u8 = 0;
-    for &b in input.as_bytes() {
-        if b == b'=' || b == b'\n' || b == b'\r' || b == b' ' {
-            continue;
-        }
-        let v = TABLE[b as usize];
-        if v < 0 {
-            return None;
-        }
-        buf = (buf << 6) | (v as u32);
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push(((buf >> bits) & 0xFF) as u8);
-        }
-    }
-    Some(out)
 }
 
 pub fn save_screenshot_path(base_dir: &str, source_name: &str) -> PathBuf {

@@ -225,27 +225,16 @@ impl PluginState {
             .any(|(slot, s)| is_dial_slot(slot) && action_stem(&s.action_id) == "SourceAudioAction");
         self.obs.set_meters_wanted(has_audio_dial);
 
-        let mut thumb_scenes = HashSet::new();
         let mut media_inputs = HashSet::new();
         for inst in self.slots.values() {
-            match action_stem(&inst.action_id) {
-                "SceneAction" if inst.get_bool("show_thumbnail", false) => {
-                    let sc = inst.get_str("scene", "");
-                    if !sc.is_empty() {
-                        thumb_scenes.insert(sc);
-                    }
+            if action_stem(&inst.action_id) == "MediaControlAction" {
+                let src = inst.get_str("source", "");
+                if !src.is_empty() {
+                    media_inputs.insert(src);
                 }
-                "MediaControlAction" => {
-                    let src = inst.get_str("source", "");
-                    if !src.is_empty() {
-                        media_inputs.insert(src);
-                    }
-                }
-                _ => {}
             }
         }
-        self.obs
-            .set_watched_scenes_and_media(thumb_scenes, media_inputs);
+        self.obs.set_watched_media_inputs(media_inputs);
     }
 
     fn build_plugin_settings_rows(&self) -> Vec<BridgeConfigRow> {
@@ -464,22 +453,16 @@ impl PluginState {
                 r1.selected = if inst.get_str("target", "program") == "preview" { 1 } else { 0 };
                 rows.push(r1);
 
-                let mut r2 = BridgeConfigRow::new(2, "SwitchRow", "Live Scene Thumbnail");
-                r2.subtitle = "Show periodic live preview frame of this scene inside the key".into();
-                r2.active = inst.get_bool("show_thumbnail", false);
-                r2.visible = !is_dial;
+                let use_custom = inst.get_bool("use_custom_color", false);
+                let mut r2 = BridgeConfigRow::new(2, "SwitchRow", "Custom Active Color");
+                r2.subtitle = "Off automatically matches your live Ballista / desktop accent color".into();
+                r2.active = use_custom;
                 rows.push(r2);
 
-                let use_custom = inst.get_bool("use_custom_color", false);
-                let mut r3 = BridgeConfigRow::new(3, "SwitchRow", "Custom Active Color");
-                r3.subtitle = "Off automatically matches your live Ballista / desktop accent color".into();
-                r3.active = use_custom;
+                let mut r3 = BridgeConfigRow::new(3, "ColorRow", "Active Color");
+                r3.color = inst.get_str("active_color", &self.ballista_accent_hex);
+                r3.visible = use_custom;
                 rows.push(r3);
-
-                let mut r4 = BridgeConfigRow::new(4, "ColorRow", "Active Color");
-                r4.color = inst.get_str("active_color", &self.ballista_accent_hex);
-                r4.visible = use_custom;
-                rows.push(r4);
             }
 
             "SourceVisibilityAction" => {
@@ -835,11 +818,6 @@ impl PluginState {
                     render_scene_dial(obs_st, inst.dial_cursor, active_accent)
                 } else {
                     let sc = inst.get_str("scene", "");
-                    let thumb = if inst.get_bool("show_thumbnail", false) {
-                        obs_st.scene_thumbnails.get(&sc)
-                    } else {
-                        None
-                    };
                     render_scene_key(
                         obs_st.connected,
                         &sc,
@@ -847,7 +825,6 @@ impl PluginState {
                         !sc.is_empty() && obs_st.program_scene == sc,
                         !sc.is_empty() && obs_st.preview_scene == sc,
                         active_accent,
-                        thumb,
                         inst.effect_flash,
                     )
                 }
@@ -1094,12 +1071,7 @@ impl PluginState {
                     self.ballista_accent
                 };
                 let sc = inst.get_str("scene", "");
-                let thumb = if inst.get_bool("show_thumbnail", false) {
-                    obs_st.scene_thumbnails.get(&sc)
-                } else {
-                    None
-                };
-                render_scene_key(obs_st.connected, &sc, false, on, false, active_accent, thumb, 0.0)
+                render_scene_key(obs_st.connected, &sc, false, on, false, active_accent, 0.0)
             }
             "SourceVisibilityAction" => {
                 let sc = inst.get_str("scene", "");
@@ -1233,14 +1205,8 @@ impl PluginState {
             }
             "SceneAction" => {
                 let sc = inst.get_str("scene", "");
-                let has_thumb = inst.get_bool("show_thumbnail", false);
-                let thumb_ptr = if has_thumb {
-                    obs_st.scene_thumbnails.get(&sc).map(|t| Arc::as_ptr(&t.rgb) as usize).unwrap_or(0)
-                } else {
-                    0
-                };
                 format!(
-                    "{base}|{sc}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{thumb_ptr}",
+                    "{base}|{sc}|{}|{}|{}|{}|{}|{}|{}|{}|{}",
                     inst.get_str("target", "program"),
                     obs_st.studio_mode,
                     obs_st.program_scene,
@@ -2208,15 +2174,10 @@ impl PluginState {
                 }
                 2 => {
                     if let Some(act) = cmd.active {
-                        inst.settings.insert("show_thumbnail".into(), json!(act));
-                    }
-                }
-                3 => {
-                    if let Some(act) = cmd.active {
                         inst.settings.insert("use_custom_color".into(), json!(act));
                     }
                 }
-                4 => {
+                3 => {
                     if let Some(ref c) = cmd.color {
                         inst.settings.insert("active_color".into(), json!(c));
                     }
@@ -2732,7 +2693,9 @@ async fn main() {
                 let mut st = st_n.lock().await;
                 match note {
                     ObsNotification::ConnectionChanged(_) => {
-                        st.render_all_slots(&em_n, false);
+                        // Refresh persisted resting PNGs on OBS connect/disconnect so Ballista's
+                        // saved icons & Inspector previews immediately match live connection state.
+                        st.render_all_slots(&em_n, true);
                         st.emit_all_config_rows(&em_n);
                     }
                     ObsNotification::ListsChanged => {
@@ -3134,7 +3097,7 @@ mod tests {
 
         let accent = [145, 70, 255, 255];
         let frames = vec![
-            render_scene_key(true, "Main", true, true, false, accent, None, 0.3),
+            render_scene_key(true, "Main", true, true, false, accent, 0.3),
             render_scene_dial(&st, 0, accent),
             render_source_visibility_key(true, "Facecam", "Main", true),
             render_stream_key(true, true, false, 120_000, 6000.0, 1.0, 0.4),

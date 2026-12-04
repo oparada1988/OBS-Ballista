@@ -1,10 +1,10 @@
 use crate::draw::{
-    blit_rgb_into_rect, draw_active_accent_wash, draw_metrics_sparkline, draw_text, fill_circle,
+    draw_active_accent_wash, draw_metrics_sparkline, draw_text, fill_circle,
     fill_linear_gradient, fill_rounded_rect, fill_track_pill, format_duration_hms, lerp_rgba,
     stroke_arc, stroke_arc_track, stroke_circle, stroke_rounded_rect, TextAlign,
 };
 use crate::icons::{draw_symbolic_icon, SymIcon};
-use crate::obs_client::{ObsState, SceneThumb};
+use crate::obs_client::ObsState;
 use std::path::Path;
 use tiny_skia::Pixmap;
 
@@ -33,7 +33,6 @@ pub fn render_scene_key(
     is_program: bool,
     is_preview: bool,
     active_accent: [u8; 4],
-    thumb: Option<&SceneThumb>,
     flash: f32,
 ) -> Pixmap {
     if !connected {
@@ -51,7 +50,6 @@ pub fn render_scene_key(
     } else {
         [148, 158, 174, 230]
     };
-    let active = is_program || (is_preview && studio_mode);
 
     if is_program {
         draw_active_accent_wash(&mut pm, active_accent, 0.30);
@@ -59,16 +57,7 @@ pub fn render_scene_key(
         draw_active_accent_wash(&mut pm, [245, 158, 11, 255], 0.24);
     }
 
-    if let Some(t) = thumb {
-        // Clean borderless live scene thumbnail floating directly on key
-        blit_rgb_into_rect(&mut pm, &t.rgb, t.width, t.height, 8, 14, 128, 76, 0.98);
-        if active {
-            // Subtle accent indicator bar directly below the live thumbnail (no box border)
-            fill_rounded_rect(&mut pm, 32.0, 95.0, 80.0, 3.5, 1.75, accent);
-        }
-    } else {
-        draw_symbolic_icon(&mut pm, SymIcon::Display, 72.0, 56.0, 62, accent);
-    }
+    draw_symbolic_icon(&mut pm, SymIcon::Display, 72.0, 56.0, 62, accent);
 
     let label = if scene_name.is_empty() { "Pick Scene" } else { scene_name };
     let label_col = if is_program {

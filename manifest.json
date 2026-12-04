@@ -1,7 +1,7 @@
 {
   "id": "com_oparada_BallistaOBS",
   "name": "OBS Studio",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "author": "oparada1988",
   "license": "GPL-3.0-or-later",
   "runtime": "ballista",
@@ -14,7 +14,7 @@
   "icon": "assets/icon.png",
   "thumbnail": "assets/thumbnail.png",
   "short_description": "Showcase native Rust OBS Studio suite with 30 FPS live dial VU meters, pure-black symbolic keys, 2-state custom icons, and full obs-websocket v5 control.",
-  "description": "A flagship native Rust OBS Studio control suite built specifically for Ballista over built-in obs-websocket v5 — zero extra OBS plugins required.\n\nShowcases Ballista's 30 FPS live animation engine with smooth stereo & segmented LED dial VU meters (floating peak hold, clip warning, and muted-mic activity alerts), pure #000000 black LCD keys with crisp monochrome symbolic icons, 2-state per-key custom icon support, scene switching with live Ballista accent sync and optional live previews, source visibility, animated Stream/Record/Chapter/Replay/VirtualCam controls with long-press safety, Studio Mode & transition controls, media timeline scrubbing, live filter parameter dials, screenshots, and real-time OBS performance stats.",
+  "description": "A flagship native Rust OBS Studio control suite built specifically for Ballista over built-in obs-websocket v5 — zero extra OBS plugins required.\n\nShowcases Ballista's 30 FPS live animation engine with smooth stereo & segmented LED dial VU meters (floating peak hold, clip warning, and muted-mic activity alerts), pure #000000 black LCD keys with crisp monochrome symbolic icons, 2-state per-key custom icon support, scene switching with live Ballista accent sync, source visibility, animated Stream/Record/Chapter/Replay/VirtualCam controls with long-press safety, Studio Mode & transition controls, media timeline scrubbing, live filter parameter dials, screenshots, and real-time OBS performance stats.",
   "tags": [
     "Streaming",
     "OBS",
@@ -39,7 +39,7 @@
     {
       "id": "com_oparada_BallistaOBS::SceneAction",
       "name": "Scene",
-      "description": "Switch Program or Preview scenes with live Ballista accent color, optional live thumbnails, and dial scene scrubbing",
+      "description": "Switch Program or Preview scenes with live Ballista accent color and dial scene scrubbing",
       "icon": "video-display-symbolic",
       "surfaces": ["keys", "dials", "touchscreen"],
       "states": ["Inactive", "Active"]

@@ -278,57 +278,6 @@ pub fn stroke_arc(
     pm.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
 }
 
-/// Blits an RGB image scaled cleanly (nearest/bilinear) into a sub-rectangle of `pm`.
-pub fn blit_rgb_into_rect(
-    pm: &mut Pixmap,
-    rgb: &[u8],
-    src_w: u32,
-    src_h: u32,
-    dx: i32,
-    dy: i32,
-    dw: i32,
-    dh: i32,
-    alpha: f32,
-) {
-    if src_w == 0 || src_h == 0 || dw <= 0 || dh <= 0 {
-        return;
-    }
-    let pw = pm.width() as i32;
-    let ph = pm.height() as i32;
-    let a = alpha.clamp(0.0, 1.0);
-    let inv = 1.0 - a;
-    let data = pm.data_mut();
-    for y in 0..dh {
-        let py = dy + y;
-        if py < 0 || py >= ph {
-            continue;
-        }
-        let sy = ((y as f32 / dh as f32) * src_h as f32) as u32;
-        let sy = sy.min(src_h - 1);
-        for x in 0..dw {
-            let px = dx + x;
-            if px < 0 || px >= pw {
-                continue;
-            }
-            let sx = ((x as f32 / dw as f32) * src_w as f32) as u32;
-            let sx = sx.min(src_w - 1);
-            let sidx = ((sy * src_w + sx) * 3) as usize;
-            if sidx + 2 >= rgb.len() {
-                continue;
-            }
-            let didx = ((py as usize) * (pw as usize) + (px as usize)) * 4;
-            let r = rgb[sidx] as f32;
-            let g = rgb[sidx + 1] as f32;
-            let b = rgb[sidx + 2] as f32;
-            let new_a = (255.0 * a + data[didx + 3] as f32 * inv).round().clamp(0.0, 255.0) as u8;
-            data[didx] = (r * a + data[didx] as f32 * inv).round().clamp(0.0, new_a as f32) as u8;
-            data[didx + 1] = (g * a + data[didx + 1] as f32 * inv).round().clamp(0.0, new_a as f32) as u8;
-            data[didx + 2] = (b * a + data[didx + 2] as f32 * inv).round().clamp(0.0, new_a as f32) as u8;
-            data[didx + 3] = new_a;
-        }
-    }
-}
-
 /// Renders a Ballista System Metrics-style right-aligned sparkline with subtle horizontal
 /// gridlines, vertical gradient area fill, crisp stroke, and glowing white live tip dot.
 pub fn draw_metrics_sparkline(
