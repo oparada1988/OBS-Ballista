@@ -5,6 +5,7 @@ use crate::draw::{
 };
 use crate::icons::{draw_symbolic_icon, SymIcon};
 use crate::obs_client::ObsState;
+use crate::theme::{draw_themed_card_frame, ThemeFrameKind, ThemeStyle};
 use std::path::Path;
 use tiny_skia::Pixmap;
 
@@ -76,9 +77,17 @@ pub fn render_scene_key(
     pm
 }
 
-pub fn render_scene_dial(st: &ObsState, selected_idx: usize, active_accent: [u8; 4]) -> Pixmap {
+pub fn render_scene_dial(
+    st: &ObsState,
+    selected_idx: usize,
+    active_accent: [u8; 4],
+    theme_style: Option<&ThemeStyle>,
+) -> Pixmap {
     let mut pm = Pixmap::new(200, 100).unwrap();
     if !st.connected || st.scenes.is_empty() {
+        if let Some(ts) = theme_style {
+            draw_themed_card_frame(&mut pm, ts, None, Some([112, 120, 136, 175]));
+        }
         draw_symbolic_icon(&mut pm, SymIcon::Display, 100.0, 36.0, 26, [112, 120, 136, 210]);
         draw_text(
             &mut pm,
@@ -98,13 +107,18 @@ pub fn render_scene_dial(st: &ObsState, selected_idx: usize, active_accent: [u8;
     let cur = &st.scenes[idx];
     let is_pgm = cur == &st.program_scene;
     let is_prv = st.studio_mode && cur == &st.preview_scene;
+    let eff_accent = theme_style.map(|ts| ts.accent).unwrap_or(active_accent);
     let accent = if is_pgm {
-        active_accent
+        eff_accent
     } else if is_prv {
         [245, 158, 11, 255]
     } else {
-        [148, 158, 174, 235]
+        theme_style.map(|ts| ts.text_secondary).unwrap_or([148, 158, 174, 235])
     };
+    if let Some(ts) = theme_style {
+        let border_ov = if is_prv { Some([245, 158, 11, 230]) } else { None };
+        draw_themed_card_frame(&mut pm, ts, None, border_ov);
+    }
 
     draw_symbolic_icon(&mut pm, SymIcon::Display, 20.0, 20.0, 18, accent);
     draw_text(
@@ -607,14 +621,20 @@ pub fn render_studio_transition_key(
     pm
 }
 
-pub fn render_studio_transition_dial(st: &ObsState) -> Pixmap {
+pub fn render_studio_transition_dial(st: &ObsState, theme_style: Option<&ThemeStyle>) -> Pixmap {
     let mut pm = Pixmap::new(200, 100).unwrap();
     if !st.connected {
+        if let Some(ts) = theme_style {
+            draw_themed_card_frame(&mut pm, ts, None, Some([112, 120, 136, 175]));
+        }
         draw_symbolic_icon(&mut pm, SymIcon::ViewDual, 100.0, 36.0, 26, [112, 120, 136, 210]);
         draw_text(&mut pm, "OBS Offline", 100.0, 68.0, 13.5, 180.0, true, TextAlign::Center, [156, 166, 184, 255], true);
         return pm;
     }
-    let accent = [167, 139, 250, 255];
+    if let Some(ts) = theme_style {
+        draw_themed_card_frame(&mut pm, ts, None, None);
+    }
+    let accent = theme_style.map(|ts| ts.accent).unwrap_or([167, 139, 250, 255]);
     draw_symbolic_icon(&mut pm, SymIcon::ViewDual, 20.0, 20.0, 18, accent);
     draw_text(&mut pm, "TRANSITION", 34.0, 24.5, 11.5, 96.0, true, TextAlign::Left, accent, true);
     draw_text(&mut pm, &format!("{} ms", st.transition_duration_ms), 188.0, 24.5, 12.5, 76.0, true, TextAlign::Right, [246, 250, 255, 255], true);
@@ -700,12 +720,22 @@ pub fn render_media_dial(
     media_state: &str,
     cursor_ms: i64,
     duration_ms: i64,
+    theme_style: Option<&ThemeStyle>,
 ) -> Pixmap {
     let mut pm = Pixmap::new(200, 100).unwrap();
     let playing = media_state.contains("PLAYING");
-    let accent = if playing { [74, 222, 128, 255] } else { [129, 140, 248, 255] };
+    let accent = if let Some(ts) = theme_style {
+        if playing { ts.accent } else { ts.accent_secondary }
+    } else if playing {
+        [74, 222, 128, 255]
+    } else {
+        [129, 140, 248, 255]
+    };
 
     if !connected || source_name.is_empty() {
+        if let Some(ts) = theme_style {
+            draw_themed_card_frame(&mut pm, ts, None, Some([112, 120, 136, 175]));
+        }
         draw_symbolic_icon(&mut pm, SymIcon::Play, 100.0, 36.0, 24, [112, 120, 136, 210]);
         draw_text(
             &mut pm,
@@ -720,6 +750,9 @@ pub fn render_media_dial(
             true,
         );
         return pm;
+    }
+    if let Some(ts) = theme_style {
+        draw_themed_card_frame(&mut pm, ts, None, None);
     }
 
     draw_symbolic_icon(
@@ -803,11 +836,21 @@ pub fn render_filter_dial(
     param_name: &str,
     value: f64,
     enabled: bool,
+    theme_style: Option<&ThemeStyle>,
 ) -> Pixmap {
     let mut pm = Pixmap::new(200, 100).unwrap();
-    let accent = if enabled { [244, 114, 182, 255] } else { [134, 144, 162, 225] };
+    let accent = if let Some(ts) = theme_style {
+        if enabled { ts.accent } else { ts.text_secondary }
+    } else if enabled {
+        [244, 114, 182, 255]
+    } else {
+        [134, 144, 162, 225]
+    };
 
     if !connected || filter_name.is_empty() {
+        if let Some(ts) = theme_style {
+            draw_themed_card_frame(&mut pm, ts, None, Some([112, 120, 136, 175]));
+        }
         draw_symbolic_icon(&mut pm, SymIcon::FilterGear, 100.0, 36.0, 24, [112, 120, 136, 210]);
         draw_text(
             &mut pm,
@@ -822,6 +865,10 @@ pub fn render_filter_dial(
             true,
         );
         return pm;
+    }
+    if let Some(ts) = theme_style {
+        let border_ov = if !enabled { Some([112, 120, 136, 185]) } else { None };
+        draw_themed_card_frame(&mut pm, ts, None, border_ov);
     }
 
     draw_symbolic_icon(&mut pm, SymIcon::FilterGear, 20.0, 21.0, 18, accent);
@@ -1033,25 +1080,54 @@ pub fn render_stats_key(
     style_idx: usize,
     auto_heat: bool,
     custom_accent: [u8; 4],
+    theme_style: Option<&ThemeStyle>,
 ) -> Pixmap {
     if !st.connected {
+        if let Some(ts) = theme_style {
+            let mut pm = Pixmap::new(144, 144).unwrap();
+            let tag = if ts.hud_prefix.is_empty() {
+                None
+            } else {
+                Some(format!("{}OFF", ts.hud_prefix))
+            };
+            draw_themed_card_frame(&mut pm, ts, tag.as_deref(), Some([112, 120, 136, 170]));
+            draw_symbolic_icon(&mut pm, SymIcon::StatsMonitor, 72.0, 62.0, 48, [120, 130, 150, 200]);
+            draw_text(&mut pm, "OFFLINE", 72.0, 122.0, 14.0, 120.0, true, TextAlign::Center, [160, 170, 190, 230], true);
+            return pm;
+        }
         return offline_key("OBS STATS", SymIcon::StatsMonitor);
     }
     let mut pm = Pixmap::new(144, 144).unwrap();
-    let m = build_obs_metric_view(st, metric_idx, auto_heat, custom_accent);
+    let eff_custom = theme_style.map(|ts| ts.accent).unwrap_or(custom_accent);
+    let m = build_obs_metric_view(st, metric_idx, auto_heat, eff_custom);
+    let is_cyber = theme_style
+        .map(|ts| ts.frame == ThemeFrameKind::CyberpunkHud)
+        .unwrap_or(false);
+    if let Some(ts) = theme_style {
+        let tag = if ts.hud_prefix.is_empty() {
+            None
+        } else {
+            Some(format!("{}{}", ts.hud_prefix, m.short_label))
+        };
+        draw_themed_card_frame(&mut pm, ts, tag.as_deref(), None);
+    }
+    let inset_x = if theme_style.is_some() { 15.0f32 } else { 10.0f32 };
+    let top_shift = if is_cyber { 9.0f32 } else if theme_style.is_some() { 3.0f32 } else { 0.0f32 };
 
     match style_idx % 3 {
         1 => {
             // LIVE GRAPH (32-sample sparkline + gridlines + tip dot)
-            let pad_x = 10.0f32;
-            draw_text(&mut pm, m.short_label, pad_x, 26.0, 16.0, 58.0, true, TextAlign::Left, m.accent, true);
-            draw_text(&mut pm, &m.key_value, 144.0 - pad_x, 27.0, 19.0, 74.0, true, TextAlign::Right, [255, 255, 255, 255], true);
+            let pad_x = inset_x;
+            draw_text(&mut pm, m.short_label, pad_x, 26.0 + top_shift, 14.5, 56.0, true, TextAlign::Left, m.accent, true);
+            draw_text(&mut pm, &m.key_value, 144.0 - pad_x, 27.0 + top_shift, 17.5, 72.0, true, TextAlign::Right, [255, 255, 255, 255], true);
+            let gy = 39.0 + top_shift;
+            let gh = (118.0 - gy).max(52.0);
             draw_metrics_sparkline(
                 &mut pm,
                 pad_x,
-                40.0,
+                gy,
                 144.0 - pad_x * 2.0,
-                84.0,
+                gh,
                 &m.history,
                 32,
                 m.min_v,
@@ -1060,57 +1136,66 @@ pub fn render_stats_key(
                 2.4,
                 true,
             );
-            draw_text(&mut pm, &m.detail_label, 72.0, 136.0, 11.5, 124.0, false, TextAlign::Center, [160, 166, 184, 230], true);
+            draw_text(&mut pm, &m.detail_label, 72.0, 133.0, 11.0, 116.0, false, TextAlign::Center, [160, 166, 184, 230], true);
         }
         2 => {
             // RADIAL GAUGE (270° rounded-cap arc)
             let cx = 72.0f32;
-            let cy = 67.0f32;
-            let radius = 47.0f32;
-            let lw = 9.5f32;
+            let cy = 67.0 + top_shift * 0.45;
+            let radius = if theme_style.is_some() { 41.0f32 } else { 47.0f32 };
+            let lw = if theme_style.is_some() { 8.5f32 } else { 9.5f32 };
             stroke_arc_track(&mut pm, cx, cy, radius, 135.0, 270.0, lw);
             let frac = (m.pct / 100.0).clamp(0.02, 1.0);
             stroke_arc(&mut pm, cx, cy, radius, 135.0, 270.0 * frac, m.accent, lw);
-            draw_text(&mut pm, &m.key_value, cx, cy + 9.0, 26.0, 86.0, true, TextAlign::Center, [255, 255, 255, 255], true);
-            draw_text(&mut pm, m.short_label, cx, 132.0, 14.5, 120.0, true, TextAlign::Center, [192, 198, 218, 255], true);
+            draw_text(&mut pm, &m.key_value, cx, cy + 8.5, 24.0, 78.0, true, TextAlign::Center, [255, 255, 255, 255], true);
+            draw_text(&mut pm, m.short_label, cx, 129.0, 13.5, 112.0, true, TextAlign::Center, [192, 198, 218, 255], true);
         }
         _ => {
-            // PERCENTAGE / VALUE + SLEEK PILL BAR
-            let pad_x = 14.0f32;
-            draw_text(&mut pm, m.short_label, 72.0, 28.0, 16.5, 126.0, true, TextAlign::Center, m.accent, true);
-            draw_text(&mut pm, &m.key_value, 72.0, 79.0, 34.0, 128.0, true, TextAlign::Center, [255, 255, 255, 255], true);
-            draw_text(&mut pm, &m.detail_label, 72.0, 102.0, 13.0, 120.0, false, TextAlign::Center, [175, 182, 204, 240], true);
+            // PERCENTAGE / VALUE + SLEEK PILL / CYBER BAR
+            let pad_x = if theme_style.is_some() { 16.0f32 } else { 14.0f32 };
+            draw_text(&mut pm, m.short_label, 72.0, 29.0 + top_shift, 15.5, 116.0, true, TextAlign::Center, m.accent, true);
+            draw_text(&mut pm, &m.key_value, 72.0, 77.0 + top_shift * 0.4, 32.0, 118.0, true, TextAlign::Center, [255, 255, 255, 255], true);
+            draw_text(&mut pm, &m.detail_label, 72.0, 100.0 + top_shift * 0.3, 12.5, 112.0, false, TextAlign::Center, [175, 182, 204, 240], true);
 
             let bar_w = 144.0 - pad_x * 2.0;
-            let bar_h = 10.0f32;
-            let bar_y = 118.0f32;
-            fill_track_pill(&mut pm, pad_x, bar_y, bar_w, bar_h, 5.0, 36);
+            let bar_h = 9.5f32;
+            let bar_y = 115.0f32;
+            let bar_r = if is_cyber { 1.8 } else { 4.75 };
+            fill_track_pill(&mut pm, pad_x, bar_y, bar_w, bar_h, bar_r, 36);
             let fill_w = (bar_w * (m.pct / 100.0).clamp(0.0, 1.0)).max(bar_h).min(bar_w);
-            fill_rounded_rect(&mut pm, pad_x, bar_y, fill_w, bar_h, 5.0, m.accent);
+            fill_rounded_rect(&mut pm, pad_x, bar_y, fill_w, bar_h, bar_r, m.accent);
         }
     }
     pm
 }
 
-/// Renders an OBS Live Stats Stream Deck + Dial card (200x100) on a transparent canvas
-/// matching Ballista System Metrics' 3 styles + 4 bottom pagination dots.
+/// Renders an OBS Live Stats Stream Deck + Dial card (200x100) matching Ballista System Metrics'
+/// 3 styles + 4 bottom pagination dots, automatically framed when an OBS Icon Theme is active.
 pub fn render_stats_dial(
     st: &ObsState,
     metric_idx: usize,
     style_idx: usize,
     auto_heat: bool,
     custom_accent: [u8; 4],
+    theme_style: Option<&ThemeStyle>,
 ) -> Pixmap {
     let mut pm = Pixmap::new(200, 100).unwrap();
     if !st.connected {
+        if let Some(ts) = theme_style {
+            draw_themed_card_frame(&mut pm, ts, None, Some([112, 120, 136, 175]));
+        }
         draw_symbolic_icon(&mut pm, SymIcon::StatsMonitor, 100.0, 36.0, 24, [112, 120, 136, 210]);
         draw_text(&mut pm, "OBS Stats · Offline", 100.0, 68.0, 13.0, 182.0, true, TextAlign::Center, [156, 166, 184, 255], true);
         return pm;
     }
 
-    let m = build_obs_metric_view(st, metric_idx, auto_heat, custom_accent);
-    let pad_x = 12.0f32;
-    let dot_y = 91.5f32;
+    if let Some(ts) = theme_style {
+        draw_themed_card_frame(&mut pm, ts, None, None);
+    }
+    let eff_custom = theme_style.map(|ts| ts.accent).unwrap_or(custom_accent);
+    let m = build_obs_metric_view(st, metric_idx, auto_heat, eff_custom);
+    let pad_x = if theme_style.is_some() { 14.0f32 } else { 12.0f32 };
+    let dot_y = 89.5f32;
 
     match style_idx % 3 {
         2 => {

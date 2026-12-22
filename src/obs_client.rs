@@ -418,6 +418,15 @@ impl ObsClient {
                     {
                         let mut st = self.state.write().unwrap();
                         st.connected = false;
+                        st.program_scene.clear();
+                        st.preview_scene.clear();
+                        st.studio_mode = false;
+                        st.stream.active = false;
+                        st.stream.reconnecting = false;
+                        st.record.active = false;
+                        st.record.paused = false;
+                        st.replay_active = false;
+                        st.virtualcam_active = false;
                         st.last_error = format!("Cannot reach OBS at {url} ({e})");
                     }
                     let _ = notify_tx.send(ObsNotification::ConnectionChanged(false));
@@ -680,6 +689,22 @@ impl ObsClient {
             {
                 let mut st = self.state.write().unwrap();
                 st.connected = false;
+                st.program_scene.clear();
+                st.preview_scene.clear();
+                st.studio_mode = false;
+                st.stream.active = false;
+                st.stream.reconnecting = false;
+                st.stream.duration_ms = 0;
+                st.stream.bitrate_kbps = 0.0;
+                st.record.active = false;
+                st.record.paused = false;
+                st.record.duration_ms = 0;
+                st.replay_active = false;
+                st.virtualcam_active = false;
+                st.stats.fps_history.clear();
+                st.stats.bitrate_history.clear();
+                st.stats.dropped_history.clear();
+                st.stats.cpu_history.clear();
                 st.last_error = "Disconnected from OBS — reconnecting...".into();
             }
             self.meters.lock().unwrap().clear();

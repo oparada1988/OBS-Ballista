@@ -9,7 +9,7 @@ mod theme;
 
 use dbfs::{db_to_percent, percent_to_db, AudioAnimState};
 use draw::{format_duration_hms, parse_hex_rgba, write_png_atomic};
-use theme::{AvailableThemePack, ObsIconTheme};
+use theme::{AvailableThemePack, ObsIconTheme, ThemeStyle};
 use obs_client::{
     load_config, save_config, save_screenshot_path, ObsClient, ObsConfig, ObsNotification,
     ObsState, RenameKind,
@@ -812,8 +812,22 @@ impl PluginState {
     }
 
     /// Resolves `(theme_slot_key, bottom_label, label_color, hold_progress, hold_color)` for
-    /// an LCD key when an OBS-exclusive Icon Theme is active. Dials always keep their rich
-    /// live VU / touch-strip vector renderers.
+    fn slot_theme_color(inst: &SlotInstance) -> Option<String> {
+        let s = inst.get_str("_ballista_theme_color", "");
+        let t = s.trim();
+        if t.is_empty() { None } else { Some(t.to_string()) }
+    }
+
+    fn slot_theme_style(&self, inst: &SlotInstance) -> Option<ThemeStyle> {
+        let theme = self.active_theme.as_ref()?;
+        let tc = Self::slot_theme_color(inst);
+        Some(theme.effective_style(tc.as_deref()))
+    }
+
+    /// Resolves `(theme_slot_key, bottom_label, label_color, hold_progress, hold_color)` for
+    /// an LCD key when an OBS-exclusive Icon Theme is active. `StatsMonitorAction` is excluded
+    /// so Live Stats always keeps its 3 data-driven styles (`Percentage`, `Live Graph`, `Radial Gauge`)
+    /// framed inside the active theme's visual style.
     fn resolve_theme_slot_for_key(
         &self,
         inst: &SlotInstance,
@@ -822,13 +836,14 @@ impl PluginState {
     ) -> Option<(&'static str, String, [u8; 4], f32, [u8; 4])> {
         let stem = action_stem(&inst.action_id);
         let hold = if preview_state.is_some() { 0.0 } else { inst.hold_progress() };
+        let live_connected = preview_state.is_some() || obs_st.connected;
         match stem {
             "SourceAudioAction" => {
                 let src = inst.get_str("source", "");
                 let inp = obs_st.inputs.get(&src);
                 let muted = preview_state
                     .map(|s| s == 1)
-                    .unwrap_or_else(|| inp.map(|i| i.muted).unwrap_or(false));
+                    .unwrap_or_else(|| live_connected && inp.map(|i| i.muted).unwrap_or(false));
                 let kind_low = inp.map(|i| i.kind.to_lowercase()).unwrap_or_default();
                 let name_low = src.to_lowercase();
                 let is_mic = kind_low.contains("input_capture")
@@ -845,7 +860,9 @@ impl PluginState {
                     (false, true) => "audio.muted",
                     (false, false) => "audio.unmuted",
                 };
-                let lbl = if src.is_empty() {
+                let lbl = if !live_connected {
+                    "OFFLINE".into()
+                } else if src.is_empty() {
                     if muted { "MUTED".into() } else { "AUDIO".into() }
                 } else {
                     src
@@ -857,6 +874,8 @@ impl PluginState {
                 let sc = inst.get_str("scene", "");
                 let (is_prog, is_prev) = if let Some(s) = preview_state {
                     (s == 1, false)
+                } else if !obs_st.connected {
+                    (false, false)
                 } else {
                     (
                         !sc.is_empty() && obs_st.program_scene == sc,
@@ -884,12 +903,13 @@ impl PluginState {
                 let sc = inst.get_str("scene", "");
                 let item_lbl = inst.get_str("item", "");
                 let vis = preview_state.map(|s| s == 1).unwrap_or_else(|| {
-                    obs_st
-                        .scene_items
-                        .get(&sc)
-                        .and_then(|l| l.iter().find(|i| i.display_name == item_lbl))
-                        .map(|i| i.enabled)
-                        .unwrap_or(false)
+                    live_connected
+                        && obs_st
+                            .scene_items
+                            .get(&sc)
+                            .and_then(|l| l.iter().find(|i| i.display_name == item_lbl))
+                            .map(|i| i.enabled)
+                            .unwrap_or(false)
                 });
                 let key = if vis { "source.visible" } else { "source.hidden" };
                 let lbl = if item_lbl.is_empty() { "SOURCE".into() } else { item_lbl };
@@ -899,9 +919,9 @@ impl PluginState {
             "StreamAction" => {
                 let live = preview_state
                     .map(|s| s == 1)
-                    .unwrap_or(obs_st.stream.active || obs_st.stream.reconnecting);
+                    .unwrap_or(live_connected && (obs_st.stream.active || obs_st.stream.reconnecting));
                 let key = if live { "stream.live" } else { "stream.idle" };
-                let lbl = if !obs_st.connected && preview_state.is_none() {
+                let lbl = if !live_connected {
                     "OFFLINE".into()
                 } else if preview_state.is_none() && obs_st.stream.reconnecting {
                     "RECONN…".into()
@@ -916,9 +936,11 @@ impl PluginState {
                 Some((key, lbl, col, hold, [255, 56, 100, 255]))
             }
             "RecordAction" => {
-                let active = preview_state.map(|s| s == 1).unwrap_or(obs_st.record.active);
+                let active = preview_state.map(|s| s == 1).unwrap_or(live_connected && obs_st.record.active);
                 let key = if active { "record.active" } else { "record.idle" };
-                let lbl = if active && preview_state.is_none() && obs_st.record.paused {
+                let lbl = if !live_connected {
+                    "OFFLINE".into()
+                } else if active && preview_state.is_none() && obs_st.record.paused {
                     "PAUSED".into()
                 } else if active && preview_state.is_none() && obs_st.record.duration_ms > 0 {
                     format_duration_hms(obs_st.record.duration_ms)
@@ -931,16 +953,24 @@ impl PluginState {
                 Some((key, lbl, col, hold, [255, 59, 48, 255]))
             }
             "RecordPauseAction" => {
-                let paused = preview_state.map(|s| s == 1).unwrap_or(obs_st.record.paused);
+                let paused = preview_state.map(|s| s == 1).unwrap_or(live_connected && obs_st.record.paused);
                 let key = if paused { "pause.active" } else { "pause.idle" };
-                let lbl = if paused { "PAUSED".into() } else { "PAUSE".into() };
+                let lbl = if !live_connected {
+                    "OFFLINE".into()
+                } else if paused {
+                    "PAUSED".into()
+                } else {
+                    "PAUSE".into()
+                };
                 let col = if paused { [255, 220, 120, 255] } else { [215, 222, 238, 255] };
                 Some((key, lbl, col, hold, [255, 196, 61, 255]))
             }
             "ChapterMarkerAction" => {
-                let flash = preview_state.is_none() && inst.effect_flash > 0.05;
+                let flash = live_connected && preview_state.is_none() && inst.effect_flash > 0.05;
                 let key = if flash { "chapter.active" } else { "chapter.idle" };
-                let lbl = if flash {
+                let lbl = if !live_connected {
+                    "OFFLINE".into()
+                } else if flash {
                     "MARKED!".into()
                 } else if inst.chapter_count > 0 {
                     format!("CH #{}", inst.chapter_count)
@@ -950,9 +980,11 @@ impl PluginState {
                 Some((key, lbl, [242, 245, 255, 255], hold, [145, 70, 255, 255]))
             }
             "ReplayBufferAction" => {
-                let active = preview_state.map(|s| s == 1).unwrap_or(obs_st.replay_active);
+                let active = preview_state.map(|s| s == 1).unwrap_or(live_connected && obs_st.replay_active);
                 let key = if active { "replay.active" } else { "replay.idle" };
-                let lbl = if preview_state.is_none() && inst.effect_flash > 0.05 {
+                let lbl = if !live_connected {
+                    "OFFLINE".into()
+                } else if preview_state.is_none() && inst.effect_flash > 0.05 {
                     "SAVED!".into()
                 } else if active {
                     "CLIP ON".into()
@@ -962,23 +994,33 @@ impl PluginState {
                 Some((key, lbl, [242, 245, 255, 255], hold, [0, 229, 255, 255]))
             }
             "VirtualCamAction" => {
-                let active = preview_state.map(|s| s == 1).unwrap_or(obs_st.virtualcam_active);
+                let active = preview_state.map(|s| s == 1).unwrap_or(live_connected && obs_st.virtualcam_active);
                 let key = if active { "vcam.active" } else { "vcam.idle" };
-                let lbl = if active { "CAM LIVE".into() } else { "VCAM".into() };
+                let lbl = if !live_connected {
+                    "OFFLINE".into()
+                } else if active {
+                    "CAM LIVE".into()
+                } else {
+                    "VCAM".into()
+                };
                 Some((key, lbl, [242, 245, 255, 255], hold, [66, 214, 164, 255]))
             }
             "StudioTransitionAction" => {
                 let mode = inst.get_str("mode", "trigger");
                 let tr = inst.get_str("transition", "");
                 let active = preview_state.map(|s| s == 1).unwrap_or_else(|| {
-                    if mode == "set_transition" {
+                    if !obs_st.connected {
+                        false
+                    } else if mode == "set_transition" {
                         !tr.is_empty() && tr == obs_st.current_transition
                     } else {
                         obs_st.studio_mode || inst.effect_flash > 0.05
                     }
                 });
                 let key = if active { "studio.active" } else { "studio.idle" };
-                let lbl = if mode == "set_transition" && !tr.is_empty() {
+                let lbl = if !live_connected {
+                    "OFFLINE".into()
+                } else if mode == "set_transition" && !tr.is_empty() {
                     tr
                 } else if mode == "studio_toggle" {
                     if active { "STUDIO ON".into() } else { "STUDIO".into() }
@@ -993,11 +1035,15 @@ impl PluginState {
                 let src = inst.get_str("source", "");
                 let inp = obs_st.inputs.get(&src);
                 let playing = preview_state.map(|s| s == 1).unwrap_or_else(|| {
-                    inp.map(|i| i.media_state.contains("PLAYING") || i.media_state.contains("BUFFERING"))
-                        .unwrap_or(false)
+                    live_connected
+                        && inp
+                            .map(|i| i.media_state.contains("PLAYING") || i.media_state.contains("BUFFERING"))
+                            .unwrap_or(false)
                 });
                 let key = if playing { "media.playing" } else { "media.stopped" };
-                let lbl = if playing && preview_state.is_none() {
+                let lbl = if !live_connected {
+                    "OFFLINE".into()
+                } else if playing && preview_state.is_none() {
                     let cur = inp.map(|i| i.media_cursor_ms).unwrap_or(0);
                     let dur = inp.map(|i| i.media_duration_ms).unwrap_or(0);
                     match inst.get_str("time_display", "down").as_str() {
@@ -1016,22 +1062,25 @@ impl PluginState {
                 let src = inst.get_str("source", "");
                 let flt = inst.get_str("filter", "");
                 let enabled = preview_state.map(|s| s == 1).unwrap_or_else(|| {
-                    obs_st
-                        .filters
-                        .get(&src)
-                        .and_then(|l| l.iter().find(|f| f.name == flt))
-                        .map(|f| f.enabled)
-                        .unwrap_or(false)
+                    live_connected
+                        && obs_st
+                            .filters
+                            .get(&src)
+                            .and_then(|l| l.iter().find(|f| f.name == flt))
+                            .map(|f| f.enabled)
+                            .unwrap_or(false)
                 });
                 let key = if enabled { "filter.enabled" } else { "filter.disabled" };
                 let lbl = if flt.is_empty() { "FILTER".into() } else { flt };
                 Some((key, lbl, [242, 245, 255, 255], hold, [145, 70, 255, 255]))
             }
             "ScreenshotAction" => {
-                let flash = preview_state.is_none() && inst.effect_flash > 0.05;
+                let flash = live_connected && preview_state.is_none() && inst.effect_flash > 0.05;
                 let key = if flash { "screenshot.active" } else { "screenshot.idle" };
                 let tgt = inst.get_str("target", "");
-                let lbl = if flash {
+                let lbl = if !live_connected {
+                    "OFFLINE".into()
+                } else if flash {
                     "SAVED!".into()
                 } else if tgt.is_empty() {
                     "SCREENSHOT".into()
@@ -1044,7 +1093,9 @@ impl PluginState {
                 let kind = inst.get_str("kind", "collection");
                 let tgt = inst.get_str("target", "");
                 let active = preview_state.map(|s| s == 1).unwrap_or_else(|| {
-                    if kind == "profile" {
+                    if !obs_st.connected {
+                        false
+                    } else if kind == "profile" {
                         !tgt.is_empty() && obs_st.current_profile == tgt
                     } else {
                         !tgt.is_empty() && obs_st.current_collection == tgt
@@ -1058,20 +1109,6 @@ impl PluginState {
                 };
                 Some((key, lbl, [242, 245, 255, 255], hold, [145, 70, 255, 255]))
             }
-            "StatsMonitorAction" => {
-                let key = if obs_st.connected { "stats.active" } else { "stats.idle" };
-                let lbl = if !obs_st.connected {
-                    "OFFLINE".into()
-                } else {
-                    match inst.dial_cursor % 4 {
-                        1 => format!("{:.0}k", obs_st.stats.bitrate_kbps),
-                        2 => format!("{:.1}%", obs_st.dropped_percent()),
-                        3 => format!("{:.0}% CPU", obs_st.stats.cpu_usage),
-                        _ => format!("{:.0} FPS", obs_st.stats.active_fps),
-                    }
-                };
-                Some((key, lbl, [242, 245, 255, 255], hold, [0, 229, 255, 255]))
-            }
             _ => None,
         }
     }
@@ -1079,13 +1116,23 @@ impl PluginState {
     fn render_slot_pixmap(&self, slot: &str, inst: &SlotInstance, obs_st: &ObsState) -> Pixmap {
         let stem = action_stem(&inst.action_id);
         let is_dial = is_dial_slot(slot);
+        let theme_color = Self::slot_theme_color(inst);
+        let theme_style = self.slot_theme_style(inst);
         if !is_dial {
             if let Some(ref theme) = self.active_theme {
                 if let Some((tkey, lbl, lcol, hold, hcol)) =
                     self.resolve_theme_slot_for_key(inst, obs_st, None)
                 {
                     let elapsed_ms = self.theme_started.elapsed().as_millis() as u64;
-                    if let Some(pm) = theme.render_themed_key(tkey, elapsed_ms, &lbl, lcol, hold, hcol) {
+                    if let Some(pm) = theme.render_themed_key(
+                        tkey,
+                        elapsed_ms,
+                        &lbl,
+                        lcol,
+                        hold,
+                        hcol,
+                        theme_color.as_deref(),
+                    ) {
                         return pm;
                     }
                 }
@@ -1107,6 +1154,7 @@ impl PluginState {
                     show_muted_ghost: inst.get_bool("show_muted_ghost", true),
                     anim: inst.audio_anim,
                     pulse_phase: self.pulse_phase,
+                    theme_style: theme_style.clone(),
                 };
                 if is_dial {
                     render_audio_dial(&params)
@@ -1122,7 +1170,7 @@ impl PluginState {
                     self.ballista_accent
                 };
                 if is_dial {
-                    render_scene_dial(obs_st, inst.dial_cursor, active_accent)
+                    render_scene_dial(obs_st, inst.dial_cursor, active_accent, theme_style.as_ref())
                 } else {
                     let sc = inst.get_str("scene", "");
                     render_scene_key(
@@ -1192,7 +1240,7 @@ impl PluginState {
             ),
             "StudioTransitionAction" => {
                 if is_dial {
-                    render_studio_transition_dial(obs_st)
+                    render_studio_transition_dial(obs_st, theme_style.as_ref())
                 } else {
                     render_studio_transition_key(
                         obs_st.connected,
@@ -1212,7 +1260,7 @@ impl PluginState {
                 let cur = inp.map(|i| i.media_cursor_ms).unwrap_or(0);
                 let dur = inp.map(|i| i.media_duration_ms).unwrap_or(0);
                 if is_dial {
-                    render_media_dial(obs_st.connected, &src, ms, cur, dur)
+                    render_media_dial(obs_st.connected, &src, ms, cur, dur, theme_style.as_ref())
                 } else {
                     render_media_key(
                         obs_st.connected,
@@ -1238,7 +1286,7 @@ impl PluginState {
                         .and_then(|f| f.numeric_params.get(&pname))
                         .copied()
                         .unwrap_or(0.0);
-                    render_filter_dial(obs_st.connected, &flt, &pname, pval, enabled)
+                    render_filter_dial(obs_st.connected, &flt, &pname, pval, enabled, theme_style.as_ref())
                 } else {
                     render_filter_key(obs_st.connected, &src, &flt, enabled)
                 }
@@ -1264,9 +1312,9 @@ impl PluginState {
                 let custom_accent = parse_hex_rgba(&inst.get_str("accent_color", &self.ballista_accent_hex))
                     .unwrap_or(self.ballista_accent);
                 if is_dial {
-                    render_stats_dial(obs_st, inst.dial_cursor, style_idx, auto_heat, custom_accent)
+                    render_stats_dial(obs_st, inst.dial_cursor, style_idx, auto_heat, custom_accent, theme_style.as_ref())
                 } else {
-                    render_stats_key(obs_st, inst.dial_cursor, style_idx, auto_heat, custom_accent)
+                    render_stats_key(obs_st, inst.dial_cursor, style_idx, auto_heat, custom_accent, theme_style.as_ref())
                 }
             }
             _ => Pixmap::new(144, 144).unwrap(),
@@ -1279,7 +1327,29 @@ impl PluginState {
         if is_dial_slot(slot) {
             return None;
         }
-        let active = match action_stem(&inst.action_id) {
+        let stem = action_stem(&inst.action_id);
+        let is_stateful = matches!(
+            stem,
+            "SourceAudioAction"
+                | "SceneAction"
+                | "SourceVisibilityAction"
+                | "StreamAction"
+                | "RecordAction"
+                | "RecordPauseAction"
+                | "ReplayBufferAction"
+                | "VirtualCamAction"
+                | "StudioTransitionAction"
+                | "MediaControlAction"
+                | "SourceFilterAction"
+                | "CollectionProfileAction"
+        );
+        if !is_stateful {
+            return None;
+        }
+        if !obs_st.connected {
+            return Some(0);
+        }
+        let active = match stem {
             "SourceAudioAction" => {
                 let src = inst.get_str("source", "");
                 obs_st.inputs.get(&src).map(|i| i.muted).unwrap_or(false)
@@ -1350,11 +1420,14 @@ impl PluginState {
         obs_st: &ObsState,
         state_idx: usize,
     ) -> Pixmap {
+        let theme_color = Self::slot_theme_color(inst);
         if let Some(ref theme) = self.active_theme {
             if let Some((tkey, lbl, lcol, hold, hcol)) =
                 self.resolve_theme_slot_for_key(inst, obs_st, Some(state_idx))
             {
-                if let Some(pm) = theme.render_themed_key(tkey, 0, &lbl, lcol, hold, hcol) {
+                if let Some(pm) =
+                    theme.render_themed_key(tkey, 0, &lbl, lcol, hold, hcol, theme_color.as_deref())
+                {
                     return pm;
                 }
             }
@@ -1376,6 +1449,7 @@ impl PluginState {
                     show_muted_ghost: false,
                     anim: AudioAnimState::default(),
                     pulse_phase: 0.0,
+                    theme_style: None,
                 };
                 render_audio_key(&params)
             }
@@ -1505,7 +1579,8 @@ impl PluginState {
     fn slot_state_signature(&self, slot: &str, inst: &SlotInstance, obs_st: &ObsState) -> String {
         let stem = action_stem(&inst.action_id);
         let theme_id = self.active_theme_id.as_deref().unwrap_or("");
-        let base = format!("{}|{}|{}|{:.2}|{:.2}", theme_id, obs_st.connected, is_dial_slot(slot), inst.effect_flash, inst.hold_progress());
+        let theme_col = inst.get_str("_ballista_theme_color", "");
+        let base = format!("{}|{}|{}|{}|{:.2}|{:.2}", theme_id, theme_col, obs_st.connected, is_dial_slot(slot), inst.effect_flash, inst.hold_progress());
         match stem {
             "SourceAudioAction" => {
                 let src = inst.get_str("source", "");
@@ -3056,8 +3131,13 @@ async fn main() {
                 let mut st = st_n.lock().await;
                 match note {
                     ObsNotification::ConnectionChanged(_) => {
-                        // Refresh persisted resting PNGs on OBS connect/disconnect so Ballista's
-                        // saved icons & Inspector previews immediately match live connection state.
+                        // Refresh persisted resting PNGs & reset cached theme frames on OBS connect/disconnect
+                        // so both GUI and hardware snap immediately to live or OFFLINE state.
+                        for inst in st.slots.values_mut() {
+                            inst.last_theme_frame = None;
+                            inst.resting_sent = false;
+                            inst.last_static_sig.clear();
+                        }
                         st.render_all_slots(&em_n, true);
                         st.emit_all_config_rows(&em_n);
                     }
@@ -3452,6 +3532,7 @@ mod tests {
                 show_muted_ghost: false,
                 anim,
                 pulse_phase: 0.0,
+                theme_style: None,
             };
             let pm = render_audio_key(&key_params);
             // Bottom edge is always 100% transparent so custom key bg_color shows seamlessly
@@ -3483,6 +3564,7 @@ mod tests {
                 show_muted_ghost: true,
                 anim,
                 pulse_phase: 0.9,
+                theme_style: None,
             };
             let dial_pm = render_audio_dial(&dial_params);
             // Corner pixel is fully transparent so Touch Strip wallpapers show behind the mixer
@@ -3519,7 +3601,7 @@ mod tests {
         let accent = [145, 70, 255, 255];
         let frames = vec![
             render_scene_key(true, "Main", true, true, false, accent, 0.3),
-            render_scene_dial(&st, 0, accent),
+            render_scene_dial(&st, 0, accent, None),
             render_source_visibility_key(true, "Facecam", "Main", true),
             render_stream_key(true, true, false, 120_000, 6000.0, 1.0, 0.4),
             render_record_key(true, true, false, 95_000, 0.8, 0.0),
@@ -3528,19 +3610,19 @@ mod tests {
             render_replay_key(true, true, "smart", 0.8, 0.0),
             render_virtualcam_key(true, true, 0.5, 0.0),
             render_studio_transition_key(true, "trigger", true, "Fade", "Fade", 300, 0.2),
-            render_studio_transition_dial(&st),
+            render_studio_transition_dial(&st, None),
             render_media_key(true, "Intro.mp4", "OBS_MEDIA_STATE_PLAYING", 12_000, 30_000, "down"),
-            render_media_dial(true, "Intro.mp4", "OBS_MEDIA_STATE_PLAYING", 12_000, 30_000),
+            render_media_dial(true, "Intro.mp4", "OBS_MEDIA_STATE_PLAYING", 12_000, 30_000, None),
             render_filter_key(true, "Wave XLR", "Noise Suppression", true),
-            render_filter_dial(true, "Gain", "db", 3.5, true),
+            render_filter_dial(true, "Gain", "db", 3.5, true, None),
             render_screenshot_key(true, "Main", 0.0),
             render_collection_profile_key(true, "collection", "Streaming", true),
-            render_stats_key(&st, 0, 0, true, accent),
-            render_stats_key(&st, 0, 1, true, accent),
-            render_stats_key(&st, 0, 2, true, accent),
-            render_stats_dial(&st, 1, 0, true, accent),
-            render_stats_dial(&st, 1, 1, true, accent),
-            render_stats_dial(&st, 1, 2, false, accent),
+            render_stats_key(&st, 0, 0, true, accent, None),
+            render_stats_key(&st, 0, 1, true, accent, None),
+            render_stats_key(&st, 0, 2, true, accent, None),
+            render_stats_dial(&st, 1, 0, true, accent, None),
+            render_stats_dial(&st, 1, 1, true, accent, None),
+            render_stats_dial(&st, 1, 2, false, accent, None),
         ];
         for (i, pm) in frames.iter().enumerate() {
             let bot_left = ((pm.height() - 1) * pm.width()) as usize * 4;

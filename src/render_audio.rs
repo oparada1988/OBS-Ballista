@@ -4,6 +4,7 @@ use crate::draw::{
     fill_track_pill, lerp_rgba, stroke_circle, stroke_line, TextAlign,
 };
 use crate::icons::{draw_symbolic_icon, SymIcon};
+use crate::theme::{draw_themed_card_frame, ThemeFrameKind, ThemeStyle};
 use tiny_skia::Pixmap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +35,7 @@ pub struct AudioRenderParams<'a> {
     pub show_muted_ghost: bool,
     pub anim: AudioAnimState,
     pub pulse_phase: f32,
+    pub theme_style: Option<ThemeStyle>,
 }
 
 fn is_mic_like(name: &str, kind: &str) -> bool {
@@ -152,6 +154,9 @@ pub fn render_audio_dial(p: &AudioRenderParams<'_>) -> Pixmap {
     let mic = is_mic_like(p.source_name, p.input_kind);
 
     if !p.connected || p.source_name.is_empty() {
+        if let Some(ref ts) = p.theme_style {
+            draw_themed_card_frame(&mut pm, ts, None, Some([112, 120, 136, 175]));
+        }
         draw_symbolic_icon(&mut pm, SymIcon::VolumeHigh, 100.0, 36.0, 24, [112, 120, 136, 210]);
         let msg = if !p.connected { "OBS Offline" } else { "Select Audio Source" };
         draw_text(&mut pm, msg, 100.0, 68.0, 13.5, 184.0, true, TextAlign::Center, [156, 166, 184, 255], true);
@@ -162,6 +167,19 @@ pub fn render_audio_dial(p: &AudioRenderParams<'_>) -> Pixmap {
     let ghost_talking = p.show_muted_ghost
         && mb > 0.55
         && (p.anim.left.ghost > 0.14 || p.anim.right.ghost > 0.14);
+
+    if let Some(ref ts) = p.theme_style {
+        let border_override = if p.anim.clip_glow > 0.35 && mb < 0.5 {
+            Some([239, 68, 68, 240])
+        } else if ghost_talking {
+            Some([251, 191, 36, 235])
+        } else if mb > 0.55 {
+            Some(ts.muted_accent)
+        } else {
+            None
+        };
+        draw_themed_card_frame(&mut pm, ts, None, border_override);
+    }
 
     // Top Header: Symbolic Mic/Speaker Icon + Source Name + Monitor tag + dB/Status readout
     let icon = match (mic, mb > 0.5) {
@@ -211,14 +229,16 @@ pub fn render_audio_dial(p: &AudioRenderParams<'_>) -> Pixmap {
         [251, 191, 36, 255]
     } else if mb > 0.55 {
         [248, 113, 113, 255]
+    } else if let Some(ref ts) = p.theme_style {
+        ts.accent_secondary
     } else {
         [186, 230, 253, 255]
     };
-    draw_text(&mut pm, &right_text, 190.0, 24.5, 12.5, 56.0, true, TextAlign::Right, right_col, true);
+    draw_text(&mut pm, &right_text, 188.0, 24.5, 12.5, 56.0, true, TextAlign::Right, right_col, true);
 
-    // Center: Twin Live Horizontal Stereo VU Meters (L & R) — Smooth Stereo Bars OR Segmented LED Console
-    let vu_x = 12.0f32;
-    let vu_w = 176.0f32;
+    // Center: Twin Live Horizontal Stereo VU Meters (L & R) — Classic Green/Amber/Red Broadcast Palette
+    let vu_x = if p.theme_style.is_some() { 14.0f32 } else { 12.0f32 };
+    let vu_w = if p.theme_style.is_some() { 172.0f32 } else { 176.0f32 };
     let bar_h = 11.0f32;
 
     match p.style {
@@ -327,14 +347,35 @@ pub fn render_audio_dial(p: &AudioRenderParams<'_>) -> Pixmap {
     let target_pct = db_to_percent(p.volume_db) as f32;
     let shown_pct = if p.anim.initialized { fader_pct } else { target_pct };
 
-    fill_track_pill(&mut pm, vu_x, fader_y - 3.5, vu_w, 7.0, 3.5, 34);
-    let rail_col = lerp_rgba([56, 189, 248, 255], [239, 68, 68, 215], mb);
+    let is_cyber = p
+        .theme_style
+        .as_ref()
+        .map(|ts| ts.frame == ThemeFrameKind::CyberpunkHud)
+        .unwrap_or(false);
+    let rail_rad = if is_cyber { 1.5 } else { 3.5 };
+    fill_track_pill(&mut pm, vu_x, fader_y - 3.5, vu_w, 7.0, rail_rad, 34);
+    let active_rail = p
+        .theme_style
+        .as_ref()
+        .map(|ts| ts.accent)
+        .unwrap_or([56, 189, 248, 255]);
+    let muted_rail = p
+        .theme_style
+        .as_ref()
+        .map(|ts| ts.muted_accent)
+        .unwrap_or([239, 68, 68, 215]);
+    let rail_col = lerp_rgba(active_rail, muted_rail, mb);
     let fw = (shown_pct * vu_w).max(2.0);
-    fill_rounded_rect(&mut pm, vu_x, fader_y - 3.5, fw, 7.0, 3.5, rail_col);
+    fill_rounded_rect(&mut pm, vu_x, fader_y - 3.5, fw, 7.0, rail_rad, rail_col);
 
     let knob_x = (vu_x + shown_pct * vu_w).clamp(vu_x + 6.0, vu_x + vu_w - 6.0);
-    fill_circle(&mut pm, knob_x, fader_y, 7.2, [0, 0, 0, 220]);
-    stroke_circle(&mut pm, knob_x, fader_y, 6.0, [255, 255, 255, 255], 2.4);
+    if is_cyber {
+        fill_rounded_rect(&mut pm, knob_x - 4.5, fader_y - 7.0, 9.0, 14.0, 1.5, [10, 14, 22, 245]);
+        fill_rounded_rect(&mut pm, knob_x - 3.0, fader_y - 5.5, 6.0, 11.0, 1.0, [255, 255, 255, 255]);
+    } else {
+        fill_circle(&mut pm, knob_x, fader_y, 7.2, [0, 0, 0, 220]);
+        stroke_circle(&mut pm, knob_x, fader_y, 6.0, [255, 255, 255, 255], 2.4);
+    }
 
     pm
 }
