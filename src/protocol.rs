@@ -141,6 +141,12 @@ pub struct BridgeCommand {
     pub norm_x: Option<f64>,
     #[serde(default)]
     pub norm_y: Option<f64>,
+    #[serde(default)]
+    pub pack_id: Option<String>,
+    #[serde(default)]
+    pub pack_dir: Option<String>,
+    #[serde(default)]
+    pub available_packs: Option<Vec<Value>>,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -201,6 +207,11 @@ pub enum BridgeEvent {
     PluginSettingsRows {
         plugin_id: String,
         rows: Vec<BridgeConfigRow>,
+    },
+    #[serde(rename = "select_icon_theme")]
+    SelectIconTheme {
+        plugin_id: String,
+        pack_id: String,
     },
     #[serde(rename = "show_error")]
     ShowError { slot: String, duration: i32 },

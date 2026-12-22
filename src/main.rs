@@ -5,9 +5,11 @@ mod obs_client;
 mod protocol;
 mod render_actions;
 mod render_audio;
+mod theme;
 
 use dbfs::{db_to_percent, percent_to_db, AudioAnimState};
-use draw::{parse_hex_rgba, write_png_atomic};
+use draw::{format_duration_hms, parse_hex_rgba, write_png_atomic};
+use theme::{AvailableThemePack, ObsIconTheme};
 use obs_client::{
     load_config, save_config, save_screenshot_path, ObsClient, ObsConfig, ObsNotification,
     ObsState, RenameKind,
@@ -66,6 +68,8 @@ struct SlotInstance {
     last_static_sig: String,
     /// Last emitted 2-state index (0 or 1) for stateful LCD keys
     last_emitted_state: Option<usize>,
+    /// Last emitted (theme_slot_key, frame_index) for zero-waste animated icon themes
+    last_theme_frame: Option<(String, usize)>,
 }
 
 impl SlotInstance {
@@ -95,6 +99,7 @@ impl SlotInstance {
             resting_sent: false,
             last_static_sig: String::new(),
             last_emitted_state: None,
+            last_theme_frame: None,
         }
     }
 
@@ -153,6 +158,11 @@ struct PluginState {
     was_recording: bool,
     ballista_accent_hex: String,
     ballista_accent: [u8; 4],
+    /// Currently applied OBS-exclusive Icon Theme (None = Default Ballista OBS Vector Theme)
+    active_theme: Option<ObsIconTheme>,
+    active_theme_id: Option<String>,
+    available_themes: Vec<AvailableThemePack>,
+    theme_started: Instant,
 }
 
 impl PluginState {
@@ -284,15 +294,35 @@ impl PluginState {
         dir_row.text = self.config.screenshot_dir.clone();
         rows.push(dir_row);
 
-        // 5: Reconnect button
-        let mut btn = BridgeConfigRow::new(5, "ButtonRow", "Apply & Reconnect");
+        // 5: OBS Icon Theme selector (synced two-way with Ballista's Icon Picker & Store)
+        let mut theme_row = BridgeConfigRow::new(5, "ComboRow", "Icon Theme");
+        theme_row.subtitle = if self.available_themes.is_empty() {
+            "Install OBS Icon Themes in Ballista Store → Icons & Wallpapers".into()
+        } else {
+            "Applies across all OBS LCD keys (unless overridden per key)".into()
+        };
+        let mut theme_opts = vec!["Default (Ballista OBS Vector)".to_string()];
+        let mut theme_sel = 0usize;
+        for (i, pack) in self.available_themes.iter().enumerate() {
+            let suffix = if pack.animated { " · Animated" } else { "" };
+            theme_opts.push(format!("{}{suffix}", pack.name));
+            if self.active_theme_id.as_deref() == Some(pack.id.as_str()) {
+                theme_sel = i + 1;
+            }
+        }
+        theme_row.options = theme_opts;
+        theme_row.selected = theme_sel;
+        rows.push(theme_row);
+
+        // 6: Reconnect button
+        let mut btn = BridgeConfigRow::new(6, "ButtonRow", "Apply & Reconnect");
         btn.subtitle = "Save connection settings and reconnect to OBS WebSocket immediately".into();
         btn.button_label = "Reconnect".into();
         btn.suggested = true;
         rows.push(btn);
 
-        // 6: Connection status
-        let mut status = BridgeConfigRow::new(6, "ActionRow", "Connection Status");
+        // 7: Connection status
+        let mut status = BridgeConfigRow::new(7, "ActionRow", "Connection Status");
         status.subtitle = if obs_st.connected {
             format!(
                 "Connected · OBS {} (ws {}) · {} scenes · {} audio sources",
@@ -781,9 +811,286 @@ impl PluginState {
         rows
     }
 
+    /// Resolves `(theme_slot_key, bottom_label, label_color, hold_progress, hold_color)` for
+    /// an LCD key when an OBS-exclusive Icon Theme is active. Dials always keep their rich
+    /// live VU / touch-strip vector renderers.
+    fn resolve_theme_slot_for_key(
+        &self,
+        inst: &SlotInstance,
+        obs_st: &ObsState,
+        preview_state: Option<usize>,
+    ) -> Option<(&'static str, String, [u8; 4], f32, [u8; 4])> {
+        let stem = action_stem(&inst.action_id);
+        let hold = if preview_state.is_some() { 0.0 } else { inst.hold_progress() };
+        match stem {
+            "SourceAudioAction" => {
+                let src = inst.get_str("source", "");
+                let inp = obs_st.inputs.get(&src);
+                let muted = preview_state
+                    .map(|s| s == 1)
+                    .unwrap_or_else(|| inp.map(|i| i.muted).unwrap_or(false));
+                let kind_low = inp.map(|i| i.kind.to_lowercase()).unwrap_or_default();
+                let name_low = src.to_lowercase();
+                let is_mic = kind_low.contains("input_capture")
+                    || kind_low.contains("alsa_input")
+                    || kind_low.contains("pulse_input")
+                    || kind_low.contains("wasapi_input")
+                    || kind_low.contains("coreaudio_input")
+                    || name_low.contains("mic")
+                    || name_low.contains("xlr")
+                    || name_low.contains("voice");
+                let key = match (is_mic, muted) {
+                    (true, true) => "mic.muted",
+                    (true, false) => "mic.unmuted",
+                    (false, true) => "audio.muted",
+                    (false, false) => "audio.unmuted",
+                };
+                let lbl = if src.is_empty() {
+                    if muted { "MUTED".into() } else { "AUDIO".into() }
+                } else {
+                    src
+                };
+                let col = if muted { [255, 120, 140, 255] } else { [242, 245, 255, 255] };
+                Some((key, lbl, col, hold, [255, 70, 95, 255]))
+            }
+            "SceneAction" => {
+                let sc = inst.get_str("scene", "");
+                let (is_prog, is_prev) = if let Some(s) = preview_state {
+                    (s == 1, false)
+                } else {
+                    (
+                        !sc.is_empty() && obs_st.program_scene == sc,
+                        obs_st.studio_mode && !sc.is_empty() && obs_st.preview_scene == sc,
+                    )
+                };
+                let key = if is_prog {
+                    "scene.program"
+                } else if is_prev {
+                    "scene.preview"
+                } else {
+                    "scene.idle"
+                };
+                let lbl = if sc.is_empty() { "SCENE".into() } else { sc };
+                let col = if is_prog {
+                    [255, 255, 255, 255]
+                } else if is_prev {
+                    [255, 214, 102, 255]
+                } else {
+                    [220, 226, 242, 255]
+                };
+                Some((key, lbl, col, hold, self.ballista_accent))
+            }
+            "SourceVisibilityAction" => {
+                let sc = inst.get_str("scene", "");
+                let item_lbl = inst.get_str("item", "");
+                let vis = preview_state.map(|s| s == 1).unwrap_or_else(|| {
+                    obs_st
+                        .scene_items
+                        .get(&sc)
+                        .and_then(|l| l.iter().find(|i| i.display_name == item_lbl))
+                        .map(|i| i.enabled)
+                        .unwrap_or(false)
+                });
+                let key = if vis { "source.visible" } else { "source.hidden" };
+                let lbl = if item_lbl.is_empty() { "SOURCE".into() } else { item_lbl };
+                let col = if vis { [255, 255, 255, 255] } else { [185, 195, 215, 255] };
+                Some((key, lbl, col, hold, [66, 214, 164, 255]))
+            }
+            "StreamAction" => {
+                let live = preview_state
+                    .map(|s| s == 1)
+                    .unwrap_or(obs_st.stream.active || obs_st.stream.reconnecting);
+                let key = if live { "stream.live" } else { "stream.idle" };
+                let lbl = if !obs_st.connected && preview_state.is_none() {
+                    "OFFLINE".into()
+                } else if preview_state.is_none() && obs_st.stream.reconnecting {
+                    "RECONN…".into()
+                } else if live && preview_state.is_none() && obs_st.stream.duration_ms > 0 {
+                    format_duration_hms(obs_st.stream.duration_ms)
+                } else if live {
+                    "LIVE".into()
+                } else {
+                    "STREAM".into()
+                };
+                let col = if live { [255, 240, 245, 255] } else { [215, 222, 238, 255] };
+                Some((key, lbl, col, hold, [255, 56, 100, 255]))
+            }
+            "RecordAction" => {
+                let active = preview_state.map(|s| s == 1).unwrap_or(obs_st.record.active);
+                let key = if active { "record.active" } else { "record.idle" };
+                let lbl = if active && preview_state.is_none() && obs_st.record.paused {
+                    "PAUSED".into()
+                } else if active && preview_state.is_none() && obs_st.record.duration_ms > 0 {
+                    format_duration_hms(obs_st.record.duration_ms)
+                } else if active {
+                    "REC".into()
+                } else {
+                    "RECORD".into()
+                };
+                let col = if active { [255, 238, 238, 255] } else { [215, 222, 238, 255] };
+                Some((key, lbl, col, hold, [255, 59, 48, 255]))
+            }
+            "RecordPauseAction" => {
+                let paused = preview_state.map(|s| s == 1).unwrap_or(obs_st.record.paused);
+                let key = if paused { "pause.active" } else { "pause.idle" };
+                let lbl = if paused { "PAUSED".into() } else { "PAUSE".into() };
+                let col = if paused { [255, 220, 120, 255] } else { [215, 222, 238, 255] };
+                Some((key, lbl, col, hold, [255, 196, 61, 255]))
+            }
+            "ChapterMarkerAction" => {
+                let flash = preview_state.is_none() && inst.effect_flash > 0.05;
+                let key = if flash { "chapter.active" } else { "chapter.idle" };
+                let lbl = if flash {
+                    "MARKED!".into()
+                } else if inst.chapter_count > 0 {
+                    format!("CH #{}", inst.chapter_count)
+                } else {
+                    inst.get_str("chapter_name", "Chapter")
+                };
+                Some((key, lbl, [242, 245, 255, 255], hold, [145, 70, 255, 255]))
+            }
+            "ReplayBufferAction" => {
+                let active = preview_state.map(|s| s == 1).unwrap_or(obs_st.replay_active);
+                let key = if active { "replay.active" } else { "replay.idle" };
+                let lbl = if preview_state.is_none() && inst.effect_flash > 0.05 {
+                    "SAVED!".into()
+                } else if active {
+                    "CLIP ON".into()
+                } else {
+                    "REPLAY".into()
+                };
+                Some((key, lbl, [242, 245, 255, 255], hold, [0, 229, 255, 255]))
+            }
+            "VirtualCamAction" => {
+                let active = preview_state.map(|s| s == 1).unwrap_or(obs_st.virtualcam_active);
+                let key = if active { "vcam.active" } else { "vcam.idle" };
+                let lbl = if active { "CAM LIVE".into() } else { "VCAM".into() };
+                Some((key, lbl, [242, 245, 255, 255], hold, [66, 214, 164, 255]))
+            }
+            "StudioTransitionAction" => {
+                let mode = inst.get_str("mode", "trigger");
+                let tr = inst.get_str("transition", "");
+                let active = preview_state.map(|s| s == 1).unwrap_or_else(|| {
+                    if mode == "set_transition" {
+                        !tr.is_empty() && tr == obs_st.current_transition
+                    } else {
+                        obs_st.studio_mode || inst.effect_flash > 0.05
+                    }
+                });
+                let key = if active { "studio.active" } else { "studio.idle" };
+                let lbl = if mode == "set_transition" && !tr.is_empty() {
+                    tr
+                } else if mode == "studio_toggle" {
+                    if active { "STUDIO ON".into() } else { "STUDIO".into() }
+                } else if !obs_st.current_transition.is_empty() {
+                    obs_st.current_transition.clone()
+                } else {
+                    "TRANSITION".into()
+                };
+                Some((key, lbl, [242, 245, 255, 255], hold, [145, 70, 255, 255]))
+            }
+            "MediaControlAction" => {
+                let src = inst.get_str("source", "");
+                let inp = obs_st.inputs.get(&src);
+                let playing = preview_state.map(|s| s == 1).unwrap_or_else(|| {
+                    inp.map(|i| i.media_state.contains("PLAYING") || i.media_state.contains("BUFFERING"))
+                        .unwrap_or(false)
+                });
+                let key = if playing { "media.playing" } else { "media.stopped" };
+                let lbl = if playing && preview_state.is_none() {
+                    let cur = inp.map(|i| i.media_cursor_ms).unwrap_or(0);
+                    let dur = inp.map(|i| i.media_duration_ms).unwrap_or(0);
+                    match inst.get_str("time_display", "down").as_str() {
+                        "up" if dur > 0 => format_duration_hms(cur.max(0) as u64),
+                        "down" if dur > 0 => format!("-{}", format_duration_hms(dur.saturating_sub(cur).max(0) as u64)),
+                        _ => if src.is_empty() { "PLAYING".into() } else { src },
+                    }
+                } else if src.is_empty() {
+                    "MEDIA".into()
+                } else {
+                    src
+                };
+                Some((key, lbl, [242, 245, 255, 255], hold, [0, 229, 255, 255]))
+            }
+            "SourceFilterAction" => {
+                let src = inst.get_str("source", "");
+                let flt = inst.get_str("filter", "");
+                let enabled = preview_state.map(|s| s == 1).unwrap_or_else(|| {
+                    obs_st
+                        .filters
+                        .get(&src)
+                        .and_then(|l| l.iter().find(|f| f.name == flt))
+                        .map(|f| f.enabled)
+                        .unwrap_or(false)
+                });
+                let key = if enabled { "filter.enabled" } else { "filter.disabled" };
+                let lbl = if flt.is_empty() { "FILTER".into() } else { flt };
+                Some((key, lbl, [242, 245, 255, 255], hold, [145, 70, 255, 255]))
+            }
+            "ScreenshotAction" => {
+                let flash = preview_state.is_none() && inst.effect_flash > 0.05;
+                let key = if flash { "screenshot.active" } else { "screenshot.idle" };
+                let tgt = inst.get_str("target", "");
+                let lbl = if flash {
+                    "SAVED!".into()
+                } else if tgt.is_empty() {
+                    "SCREENSHOT".into()
+                } else {
+                    tgt
+                };
+                Some((key, lbl, [242, 245, 255, 255], hold, [255, 255, 255, 255]))
+            }
+            "CollectionProfileAction" => {
+                let kind = inst.get_str("kind", "collection");
+                let tgt = inst.get_str("target", "");
+                let active = preview_state.map(|s| s == 1).unwrap_or_else(|| {
+                    if kind == "profile" {
+                        !tgt.is_empty() && obs_st.current_profile == tgt
+                    } else {
+                        !tgt.is_empty() && obs_st.current_collection == tgt
+                    }
+                });
+                let key = if active { "collection.active" } else { "collection.idle" };
+                let lbl = if tgt.is_empty() {
+                    if kind == "profile" { "PROFILE".into() } else { "COLLECTION".into() }
+                } else {
+                    tgt
+                };
+                Some((key, lbl, [242, 245, 255, 255], hold, [145, 70, 255, 255]))
+            }
+            "StatsMonitorAction" => {
+                let key = if obs_st.connected { "stats.active" } else { "stats.idle" };
+                let lbl = if !obs_st.connected {
+                    "OFFLINE".into()
+                } else {
+                    match inst.dial_cursor % 4 {
+                        1 => format!("{:.0}k", obs_st.stats.bitrate_kbps),
+                        2 => format!("{:.1}%", obs_st.dropped_percent()),
+                        3 => format!("{:.0}% CPU", obs_st.stats.cpu_usage),
+                        _ => format!("{:.0} FPS", obs_st.stats.active_fps),
+                    }
+                };
+                Some((key, lbl, [242, 245, 255, 255], hold, [0, 229, 255, 255]))
+            }
+            _ => None,
+        }
+    }
+
     fn render_slot_pixmap(&self, slot: &str, inst: &SlotInstance, obs_st: &ObsState) -> Pixmap {
         let stem = action_stem(&inst.action_id);
         let is_dial = is_dial_slot(slot);
+        if !is_dial {
+            if let Some(ref theme) = self.active_theme {
+                if let Some((tkey, lbl, lcol, hold, hcol)) =
+                    self.resolve_theme_slot_for_key(inst, obs_st, None)
+                {
+                    let elapsed_ms = self.theme_started.elapsed().as_millis() as u64;
+                    if let Some(pm) = theme.render_themed_key(tkey, elapsed_ms, &lbl, lcol, hold, hcol) {
+                        return pm;
+                    }
+                }
+            }
+        }
         match stem {
             "SourceAudioAction" => {
                 let src = inst.get_str("source", "");
@@ -1043,6 +1350,15 @@ impl PluginState {
         obs_st: &ObsState,
         state_idx: usize,
     ) -> Pixmap {
+        if let Some(ref theme) = self.active_theme {
+            if let Some((tkey, lbl, lcol, hold, hcol)) =
+                self.resolve_theme_slot_for_key(inst, obs_st, Some(state_idx))
+            {
+                if let Some(pm) = theme.render_themed_key(tkey, 0, &lbl, lcol, hold, hcol) {
+                    return pm;
+                }
+            }
+        }
         let on = state_idx == 1;
         match action_stem(&inst.action_id) {
             "SourceAudioAction" => {
@@ -1188,7 +1504,8 @@ impl PluginState {
 
     fn slot_state_signature(&self, slot: &str, inst: &SlotInstance, obs_st: &ObsState) -> String {
         let stem = action_stem(&inst.action_id);
-        let base = format!("{}|{}|{:.2}|{:.2}", obs_st.connected, is_dial_slot(slot), inst.effect_flash, inst.hold_progress());
+        let theme_id = self.active_theme_id.as_deref().unwrap_or("");
+        let base = format!("{}|{}|{}|{:.2}|{:.2}", theme_id, obs_st.connected, is_dial_slot(slot), inst.effect_flash, inst.hold_progress());
         match stem {
             "SourceAudioAction" => {
                 let src = inst.get_str("source", "");
@@ -2517,16 +2834,58 @@ impl PluginState {
 
         let now_ms = self.obs.now_ms();
         let meters_snapshot = self.obs.meters.lock().unwrap().clone();
+        let theme_elapsed_ms = self.theme_started.elapsed().as_millis() as u64;
 
         let slot_keys: Vec<String> = self.slots.keys().cloned().collect();
         let mut hold_fires: Vec<String> = Vec::new();
         let mut live_renders: Vec<String> = Vec::new();
 
         for slot in slot_keys {
+            // Check animated OBS Icon Theme frame transitions BEFORE mutable borrow of self.slots
+            let theme_key_status: Option<(bool, Option<(String, usize)>)> = if !is_dial_slot(&slot) {
+                if let Some(ref theme) = self.active_theme {
+                    if let Some(inst_ro) = self.slots.get(&slot) {
+                        if let Some((tkey, _, _, _, _)) =
+                            self.resolve_theme_slot_for_key(inst_ro, &obs_st, None)
+                        {
+                            if let Some(vis) = theme.slot_visual(tkey) {
+                                if vis.is_animated() {
+                                    let fidx = vis.frame_index_at(theme_elapsed_ms);
+                                    Some((true, Some((tkey.to_string(), fidx))))
+                                } else {
+                                    Some((true, None))
+                                }
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+
             let Some(inst) = self.slots.get_mut(&slot) else {
                 continue;
             };
             let stem = action_stem(&inst.action_id);
+
+            // 0. Animated OBS Icon Theme variable-delay frame check (0 emissions during calm holds!)
+            let themed_key = theme_key_status.is_some();
+            if let Some((_, Some(next_tf))) = theme_key_status {
+                if inst.last_theme_frame.as_ref() != Some(&next_tf) {
+                    inst.last_theme_frame = Some(next_tf);
+                    live_renders.push(slot.clone());
+                }
+            } else if themed_key {
+                inst.last_theme_frame = None;
+            }
 
             // 1. Long-Press hold ring & trigger check
             if let Some(down_at) = inst.key_down_at {
@@ -2564,16 +2923,16 @@ impl PluginState {
                         }
                     }
                 }
-                "StreamAction" if obs_st.connected && (obs_st.stream.active || obs_st.stream.reconnecting) => {
+                "StreamAction" if !themed_key && obs_st.connected && (obs_st.stream.active || obs_st.stream.reconnecting) => {
                     live_renders.push(slot.clone());
                 }
-                "RecordAction" if obs_st.connected && obs_st.record.active && !obs_st.record.paused => {
+                "RecordAction" if !themed_key && obs_st.connected && obs_st.record.active && !obs_st.record.paused => {
                     live_renders.push(slot.clone());
                 }
-                "RecordPauseAction" if obs_st.connected && obs_st.record.paused => {
+                "RecordPauseAction" if !themed_key && obs_st.connected && obs_st.record.paused => {
                     live_renders.push(slot.clone());
                 }
-                "VirtualCamAction" if obs_st.connected && obs_st.virtualcam_active => {
+                "VirtualCamAction" if !themed_key && obs_st.connected && obs_st.virtualcam_active => {
                     live_renders.push(slot.clone());
                 }
                 _ => {}
@@ -2682,6 +3041,10 @@ async fn main() {
         was_recording: false,
         ballista_accent_hex: accent_hex,
         ballista_accent: accent_rgba,
+        active_theme: None,
+        active_theme_id: None,
+        available_themes: Vec::new(),
+        theme_started: Instant::now(),
     }));
 
     // Background OBS notification dispatcher
@@ -2898,10 +3261,39 @@ async fn main() {
                                 st.config.screenshot_dir = t.trim().to_string();
                             }
                         }
+                        5 => {
+                            if let Some(sel) = cmd.selected {
+                                if sel == 0 {
+                                    st.active_theme = None;
+                                    st.active_theme_id = None;
+                                    emitter.emit(&BridgeEvent::SelectIconTheme {
+                                        plugin_id: PLUGIN_ID.to_string(),
+                                        pack_id: String::new(),
+                                    });
+                                } else if let Some(pack) = st.available_themes.get(sel - 1).cloned() {
+                                    let loaded = ObsIconTheme::load(Path::new(&pack.dir));
+                                    st.active_theme = loaded;
+                                    st.active_theme_id = Some(pack.id.clone());
+                                    st.theme_started = Instant::now();
+                                    emitter.emit(&BridgeEvent::SelectIconTheme {
+                                        plugin_id: PLUGIN_ID.to_string(),
+                                        pack_id: pack.id,
+                                    });
+                                }
+                                for inst in st.slots.values_mut() {
+                                    inst.resting_sent = false;
+                                    inst.last_static_sig.clear();
+                                    inst.last_theme_frame = None;
+                                }
+                                st.render_all_slots(&emitter, true);
+                            }
+                        }
                         _ => {}
                     }
-                    save_config(&st.data_dir, &st.config);
-                    st.obs.update_config(st.config.clone(), idx <= 2);
+                    if idx != 5 {
+                        save_config(&st.data_dir, &st.config);
+                        st.obs.update_config(st.config.clone(), idx <= 2);
+                    }
                     emitter.emit(&BridgeEvent::PluginSettingsRows {
                         plugin_id: PLUGIN_ID.to_string(),
                         rows: st.build_plugin_settings_rows(),
@@ -2910,7 +3302,7 @@ async fn main() {
             }
 
             "trigger_plugin_settings_button" => {
-                if cmd.index == Some(5) {
+                if cmd.index == Some(6) {
                     save_config(&st.data_dir, &st.config);
                     st.obs.update_config(st.config.clone(), true);
                     st.obs.reconnect_now();
@@ -2919,6 +3311,35 @@ async fn main() {
                         rows: st.build_plugin_settings_rows(),
                     });
                 }
+            }
+
+            "set_icon_theme" => {
+                if let Some(avail) = cmd.available_packs {
+                    st.available_themes = avail
+                        .into_iter()
+                        .filter_map(|v| serde_json::from_value::<AvailableThemePack>(v).ok())
+                        .collect();
+                }
+                let next_id = cmd.pack_id.filter(|s| !s.trim().is_empty());
+                let next_dir = cmd.pack_dir.filter(|s| !s.trim().is_empty());
+                if let (Some(pid), Some(pdir)) = (next_id, next_dir) {
+                    st.active_theme = ObsIconTheme::load(Path::new(&pdir));
+                    st.active_theme_id = if st.active_theme.is_some() { Some(pid) } else { None };
+                    st.theme_started = Instant::now();
+                } else {
+                    st.active_theme = None;
+                    st.active_theme_id = None;
+                }
+                for inst in st.slots.values_mut() {
+                    inst.resting_sent = false;
+                    inst.last_static_sig.clear();
+                    inst.last_theme_frame = None;
+                }
+                st.render_all_slots(&emitter, true);
+                emitter.emit(&BridgeEvent::PluginSettingsRows {
+                    plugin_id: PLUGIN_ID.to_string(),
+                    rows: st.build_plugin_settings_rows(),
+                });
             }
 
             "key_event" => {

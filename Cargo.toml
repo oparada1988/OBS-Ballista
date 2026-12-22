@@ -1,6 +1,6 @@
 [package]
 name = "ballista-obs"
-version = "1.0.3"
+version = "1.1.0"
 edition = "2024"
 description = "Flagship native Rust OBS Studio plugin for Ballista with 30 FPS live VU meters, unified Key & Stream Deck + Dial controls, and full broadcast suite"
 authors = ["oparada1988"]
@@ -21,7 +21,7 @@ sha2 = "0.10"
 tiny-skia = "0.11"
 resvg = { version = "0.45", default-features = false }
 ab_glyph = "0.2"
-image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
 
 [profile.release]
 opt-level = 3
